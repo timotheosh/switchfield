@@ -1,0 +1,12 @@
+{:prompts
+ {:nf-test-writer
+  {:path "prompts/new-features-test-writer.md"}
+
+  :nf-test-review
+  {:path "prompts/new-features-test-review.md"}
+
+  :nf-implementer
+  {:path "prompts/new-features-implementer.md"}
+
+  :nf-implementer-review
+  {:path "prompts/new-features-implementer-review.md"}}}
