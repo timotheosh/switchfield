@@ -14,6 +14,9 @@
                       "-r"]}
   :run-m {:jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED" "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"]
           :main-opts ["-m" "selfdidactic.switchfield"]}
+  :ui {:extra-paths ["src-cljs"]
+       :extra-deps {thheller/shadow-cljs {:mvn/version "3.5.15"}
+                    reagent/reagent {:mvn/version "2.0.1"}}}
   :build {:extra-paths ["src"]
           :deps {io.github.clojure/tools.build
                  {:mvn/version "0.10.14"}}
