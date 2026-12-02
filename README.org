@@ -46,6 +46,18 @@ Build the uberjar:
 $ clojure -T:build ci
 #+end_example
 
+=ci= also runs =npm ci= and =npx shadow-cljs release app= to compile the web UI
+into the uberjar, so Node and npm are needed to build (not to run the jar). The
+compiled JavaScript (=resources/public/js=) is not committed.
+
+To run the UI from source, compile the front end once, then start it:
+
+#+begin_example
+$ npm ci
+$ npx shadow-cljs compile app
+$ clojure -M:run-m --ui
+#+end_example
+
 Then run the same CLI from the generated jar:
 
 #+begin_example
@@ -72,6 +84,8 @@ switchfield 0.1.0-SNAPSHOT
     --restart          DESTRUCTIVE: discard the unfinished run's progress and the uncommitted work in its working tree, and start over from the first step (history is kept)
     --allow-dirty      start although the checkout has uncommitted changes
     --headless         no progress line on the terminal (log output is unchanged)
+    --ui               serve the web UI on 127.0.0.1 and block
+    --ui-port PORT     with --ui: the port to listen on (default 7777)
 #+end_example
 
 Help takes precedence over every other option (even with an unreadable
@@ -305,6 +319,9 @@ of time.
 Note that a normal run still refreshes its own profile before each launch.
 
 *** Resuming and restarting a run
+:PROPERTIES:
+:CUSTOM_ID: resuming-and-restarting-a-run
+:END:
 Datalevin owns execution state; git owns the work products. Each branch keeps
 a Datalevin database in =.switchfield/<branch>/db/= with every run, the stages
 it completed, a fingerprint of what each stage depended on, and the git tree
@@ -424,6 +441,50 @@ harness may extend or override them in the timetable:
 The reason appears in the run record and the failure message; an unlisted
 code is =:unknown=. These describe the /agent's/ exit code; switchfield's own
 exit codes are in the table above.
+
+** Web UI
+:PROPERTIES:
+:CUSTOM_ID: web-ui
+:END:
+=switchfield --ui= serves a browser UI for editing and running pipelines and
+prints its address (default =http://127.0.0.1:7777=; change the port with
+=--ui-port=). It is a local, single-user tool with no authentication: it binds
+=127.0.0.1= only, answers 403 to a request whose =Host= header is not
+=127.0.0.1:<port>= or =localhost:<port>=, and rejects a POST whose
+=Content-Type= is not =application/edn=. It works on the checkout it is started
+in (the git top level, on the branch checked out at that moment; the branch is
+fixed at start, and a detached HEAD is reported instead of served).
+
+*** Editing
+- The canvas shows the pipeline as nodes: drag to reorder steps, group steps as
+  a concurrent group, and set a redirect target (drawn as a back-arrow).
+  Timetable validation problems appear on the node they belong to.
+- Agents, harnesses, prompts (the path only) and skills have forms. The Raw EDN
+  tab edits the actual source fragment, never a merged timetable.
+- Each item is badged repo-wide (=.switchfield/=) or branch override
+  (=.switchfield/<branch>/=); *Remove branch override* deletes an override.
+- Saves are minimal rewrites that keep comments and formatting. A change to a
+  shape the editor cannot place is refused; make it in Raw EDN.
+
+*** Running
+*Run* starts the CLI as a subprocess, so the lock, resume, =--restart= and
+exit codes 3, 4 and 5 behave exactly as on the command line. Progress is
+polled from the run record =.switchfield/<branch>/runs/<run-id>.edn=; the
+child's own output goes to =.switchfield/<branch>/ui-run.log=. Stopping the UI
+leaves a running child alone. An unfinished run is resumed by default;
+*Restart* asks for confirmation first and does what =--restart= does (see the
+warning under [[#resuming-and-restarting-a-run][Resuming and restarting a run]]): it restores the work directory (the run's
+worktree, or the project root for an in-place run) to the run's starting
+snapshot, deleting files created since and discarding the work of completed
+stages and any uncommitted or untracked changes there. Gitignored files are
+left alone; run history, run records and logs are kept. For an in-place run,
+=.switchfield/= fragments edited since the run began are reverted too.
+
+*** Edit lock
+While a live process holds the branch's lock, editing is disabled /in the UI
+only/: the server does not enforce it, so a stale page or a run started from
+the CLI can still be edited around. A stale lock (its process is gone) is
+flagged and does not disable editing; clear it with =--force-unlock=.
 
 ** Configuration
 :PROPERTIES:
