@@ -10,9 +10,9 @@
                {:path [:model] :kind :text :req true}
                {:path [:writes] :kind :lines}
                {:path [:must-change] :kind :bool}
-               {:path [:timeout-ms] :kind :num}
+               {:path [:timeout-ms] :kind :num :min 1}
                {:path [:expects] :kind :enum :opts ["" "findings"]}
-               {:path [:max-violation-retries] :kind :num}]
+               {:path [:max-violation-retries] :kind :num :min 0}]
    :harnesses [{:path [:command] :kind :text :req true}
                {:path [:model :parameter] :kind :text}
                {:path [:extra-params] :kind :lines}]
@@ -28,24 +28,36 @@
 
 (defonce selected (r/atom {}))
 
-(defn- edit! [root nm {:keys [path kind req]} raw]
+(defonce tick (r/atom 0)) ; bumped to remount uncontrolled inputs from the stored value
+
+(defn- edit!
+  "Leaf op only when the parsed value differs from the stored one; otherwise
+  (no-op, invalid, ignored blank, or rejected apply) reset the input."
+  [root nm item {:keys [path kind req min]} raw]
   (let [full (into [root nm] path)
+        cur  (get-in item path)
+        n    (when (and (= :num kind) (not (str/blank? raw))) (js/Number raw))
+        bad? (and n (not (and (integer? n) (>= n (or min 0)))))
         v    (case kind
                :lines (vec (remove str/blank? (map str/trim (str/split-lines raw))))
-               :num   (when-not (str/blank? raw) (js/parseInt raw 10))
+               :num   n
                (:harness :enum) (when-not (str/blank? raw) (keyword raw))
-               raw)
-        clear? (if (= :lines kind) false (or (nil? v) (and (string? v) (str/blank? v))))]
-    (cond (and clear? req) nil
-          clear? (state/apply! [{:op :dissoc-in :path full}])
-          :else  (state/apply! [{:op :assoc-in :path full :value v}]))))
+               (when-not (str/blank? raw) raw))
+        same? (if (= :lines kind) (= v (vec cur)) (= v cur))
+        reset! #(swap! tick inc)]
+    (cond (or bad? same? (and (nil? v) req)) (reset!)
+          (nil? v) (-> (state/apply! [{:op :dissoc-in :path full}])
+                       (.then #(when (or (nil? %) (:error %)) (reset!))))
+          :else (-> (state/apply! [{:op :assoc-in :path full :value v}])
+                    (.then #(when (or (nil? %) (:error %)) (reset!)))))))
 
 (defn- field [root nm item off? merged {:keys [path kind opts] :as f}]
   (let [v   (get-in item path)
-        k   (str root nm path (pr-str v))
+        k   (str root nm path (pr-str v) @tick)
         txt (fn [type]
               ^{:key k} [:input {:type type :disabled off? :default-value (if (nil? v) "" (str v))
-                                 :on-blur #(edit! root nm f (.. % -target -value))}])]
+                                 :min (:min f)
+                                 :on-blur #(edit! root nm item f (.. % -target -value))}])]
     [:div.row [:label (str/join " " (map name path)) " "
                (case kind
                  :text (txt "text")
@@ -55,14 +67,19 @@
                                                        [(if (.. % -target -checked)
                                                           {:op :assoc-in :path (into [root nm] path) :value true}
                                                           {:op :dissoc-in :path (into [root nm] path)})])}]
-                 :lines ^{:key k} [:textarea {:disabled off? :rows 3 :default-value (str/join "\n" v)
-                                              :on-blur #(edit! root nm f (.. % -target -value))}]
+                 :lines [:span
+                         ^{:key k} [:textarea {:disabled off? :rows 3 :default-value (str/join "\n" v)
+                                               :on-blur #(edit! root nm item f (.. % -target -value))}]
+                         (when (nil? v)
+                           [:button {:disabled off?
+                                     :on-click #(state/apply! [{:op :assoc-in :path (into [root nm] path) :value []}])}
+                            "set to empty []"])]
                  (let [os (if (= :harness kind)
-                            (distinct (concat (map name (keys (:harnesses merged))) (some-> v name vector)))
+                            (distinct (concat (when (nil? v) [""]) (map name (keys (:harnesses merged))) (some-> v name vector)))
                             opts)]
                    ^{:key k} [:select {:disabled off? :value (some-> v name (or ""))
-                                       :on-change #(edit! root nm f (.. % -target -value))}
-                              (for [o os] ^{:key o} [:option {:value o} (if (= "" o) "none" o)])]))]]))
+                                       :on-change #(edit! root nm item f (.. % -target -value))}
+                              (for [o os] ^{:key o} [:option {:value o} (cond (and (= "" o) (= :harness kind)) "—" (= "" o) "none" :else o)])]))]]))
 
 (defn- confirm-post! [msg path body]
   (when (js/confirm msg) (state/post-view! path body)))
@@ -91,14 +108,17 @@
     (fn [root merged off?]
       (let [s  (str/trim @name*)
             nm (keyword s)
-            bad (or (str/blank? s) (re-find #"\s" s) (contains? (get merged root) nm))]
+            ok? (model/valid-item-name? s)
+            bad (or (not ok?) (contains? (get merged root) nm))]
         [:div.row
          [:input {:placeholder "name" :disabled off? :value @name* :on-change #(reset! name* (.. % -target -value))}]
          [:button {:disabled (or off? bad)
                    :on-click #(do (state/apply! [{:op :assoc-in :path [root nm] :value (default root nm merged)}])
                                   (swap! selected assoc root nm)
                                   (reset! name* ""))}
-          "New"]]))))
+          "New"]
+         (when (and (not (str/blank? s)) (not ok?)) [:span.problem " letters, digits, _ and - only"])
+         (when (and ok? bad) [:span.problem " already exists"])]))))
 
 (defn panel [view root]
   (let [{:keys [merged owners fragments problems lock]} view

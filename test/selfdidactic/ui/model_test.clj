@@ -97,3 +97,11 @@
     (is (= :both (m/item-layers {:defined-in [".switchfield/a.edn" ".switchfield/b/a.edn"]} frags)))
     (is (= :branch-only (m/item-layers {:defined-in [".switchfield/b/a.edn"]} frags)))
     (is (nil? (m/item-layers nil frags)))))
+
+(deftest valid-item-name
+  (doseq [ok ["a" "x-1" "A_b"]] (is (m/valid-item-name? ok) ok))
+  (doseq [bad ["" " " "a)b" "\"x" "x;y" "../x" ":foo" "a b" nil]] (is (not (m/valid-item-name? bad)) (pr-str bad))))
+
+(deftest item-layers-two-repo-files
+  (is (= :repo-only (m/item-layers {:defined-in ["r1" "r2"]}
+                                   [{:file "r1" :dir :repo} {:file "r2" :dir :repo}]))))

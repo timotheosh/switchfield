@@ -105,3 +105,8 @@
     (cond (and (dirs :repo) (dirs :branch)) :both
           (dirs :repo) :repo-only
           (dirs :branch) :branch-only)))
+
+(defn valid-item-name?
+  "Item names become keywords in EDN fragments: letters, digits, _ and - only."
+  [s]
+  (boolean (and (string? s) (re-matches #"[A-Za-z0-9_-]+" s))))
