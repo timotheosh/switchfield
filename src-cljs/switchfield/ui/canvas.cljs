@@ -17,21 +17,34 @@
                    {:op :assoc-in :path (conj (steps-path p) i :concurrent) :value true}
                    {:op :dissoc-in :path (conj (steps-path p) i :concurrent)})]))
 
-(defn- set-redirect! [p i agent max]
+(defn- set-redirect!
+  "Leaf ops only, so other :redirect keys (e.g. :verdict) are never rewritten."
+  [p i cur agent max]
   (let [path (conj (steps-path p) i :redirect)]
-    (state/apply! [(if (str/blank? agent)
-                     {:op :dissoc-in :path path}
-                     {:op :assoc-in :path path
-                      :value (cond-> {:agent (keyword agent)} max (assoc :max max))})])))
+    (state/apply!
+     [(cond (str/blank? agent) {:op :dissoc-in :path path}
+            (nil? cur)         {:op :assoc-in :path path :value {:agent (keyword agent)}}
+            :else              {:op :assoc-in :path (conj path :agent) :value (keyword agent)})])))
+
+(defn- set-max! [p i max]
+  (let [path (conj (steps-path p) i :redirect :max)]
+    (state/apply! [(if max
+                     {:op :assoc-in :path path :value max}
+                     {:op :dissoc-in :path path})])))
+
+(defn- step-label [{:keys [agent command]}]
+  (if agent
+    (pr-str agent)
+    (str "command " (first (or (:argv command) (:args command))))))
 
 (defn- redirect-controls [p steps i off?]
   (let [cur    (get-in steps [i :redirect])
-        agents (distinct (map :agent (take i steps)))
+        agents (distinct (keep :agent (take i steps)))
         max-n  (:max cur)]
     [:div.row
      [:label "Redirect to "
       [:select {:disabled off? :value (some-> (:agent cur) name)
-                :on-change #(set-redirect! p i (.. % -target -value) max-n)}
+                :on-change #(set-redirect! p i cur (.. % -target -value) max-n)}
        [:option {:value ""} "none"]
        (for [a agents] ^{:key a} [:option {:value (name a)} (name a)])]]
      (when cur
@@ -40,16 +53,17 @@
         [:input {:type "number" :min 1 :disabled off? :default-value max-n :style {:width "4em"}
                  :on-blur #(let [v (.. % -target -value)
                                  n (when-not (str/blank? v) (js/parseInt v 10))]
-                             (when (not= n max-n) (set-redirect! p i (name (:agent cur)) n)))}]])]))
+                             (when (not= n max-n) (set-max! p i n)))}]])]))
 
 (defn- node [p steps i problems back off?]
-  (let [{:keys [agent prompt concurrent]} (nth steps i)]
-    [:div.node {:draggable (not off?)
+  (let [{:keys [prompt concurrent] :as step} (nth steps i)]
+    [:div.node {:draggable (not off?) :data-i i
                 :class (when (seq problems) "bad")
                 :on-drag-start #(reset! dragging i)
+                :on-drag-end #(reset! dragging nil)
                 :on-drag-over #(.preventDefault %)
-                :on-drop #(do (.preventDefault %) (move! p @dragging i) (reset! dragging nil))}
-     [:div.title [:b (str "#" i " ")] (pr-str agent) " " [:span.muted (pr-str prompt)]
+                :on-drop #(do (.preventDefault %) (when-not off? (move! p @dragging i)) (reset! dragging nil))}
+     [:div.title [:b (str "#" i " ")] (step-label step) " " [:span.muted (pr-str prompt)]
       (when back [:span.back (str " ↩ back to #" back)])]
      (for [[k pr] (map-indexed vector problems)]
        ^{:key k} [:div.problem (pr-str (dissoc pr :root))])
@@ -63,19 +77,57 @@
        " concurrent"]]
      [redirect-controls p steps i off?]]))
 
+(defn- measure
+  "Back-arrow paths from node DOM rects, relative to the container."
+  [el edges]
+  (let [c  (.getBoundingClientRect el)
+        r  (fn [i] (.getBoundingClientRect (.querySelector el (str "[data-i='" i "']"))))
+        cy (fn [b] (- (+ (.-top b) (/ (.-height b) 2)) (.-top c)))
+        w  (.-width c)]
+    (vec (map-indexed
+          (fn [k {:keys [from to]}]
+            (let [a (r from) b (r to) gx (- w 10 (* 9 k))]
+              (str "M" (- (.-right a) (.-left c)) "," (cy a) " H" gx " V" (cy b)
+                   " H" (- (.-right b) (.-left c) 2))))
+          edges))))
+
+(defn- arrows [paths]
+  [:svg.arrows {:aria-hidden true}
+   [:defs [:marker {:id "arrowhead" :markerWidth 8 :markerHeight 8 :refX 7 :refY 4 :orient "auto"}
+           [:path {:d "M0,0 L8,4 L0,8 z" :fill "var(--arrow)"}]]]
+   (for [[k d] (map-indexed vector paths)]
+     ^{:key k} [:path {:d d :fill "none" :stroke "var(--arrow)" :stroke-width 1.5
+                       :marker-end "url(#arrowhead)"}])])
+
 (defn canvas [view p]
-  (let [steps   (get-in view [:merged :pipelines p :steps])
-        by-node (model/problems->nodes (:problems view) (:pipeline-problems view) p)
-        back    (into {} (map (juxt :from :to)) (model/redirect-edges steps))
-        off?    (= :running (:state (:lock view)))]
-    [:div.canvas
-     (when-let [hp (seq (:header by-node))]
-       [:div.header-problems
-        (for [[k pr] (map-indexed vector hp)] ^{:key k} [:div.problem (pr-str pr)])])
-     (for [{:keys [group members concurrent?]} (model/steps->layout steps)]
-       ^{:key group}
-       [:div.group {:class (when concurrent? "concurrent")}
-        (when concurrent? [:div.muted "concurrent"])
-        [:div.members
-         (for [{:keys [index]} members]
-           ^{:key index} [node p steps index (get by-node index) (back index) off?])]])]))
+  (let [el (atom nil) paths (r/atom []) resize (atom nil)
+        update! (fn [this]
+                  (when-let [e @el]
+                    (let [[_ view p] (r/argv this)
+          edges (model/redirect-edges (get-in view [:merged :pipelines p :steps]))]
+                      (when (every? #(.querySelector e (str "[data-i='" % "']")) (mapcat (juxt :from :to) edges))
+                        (let [m (measure e edges)] (when (not= m @paths) (reset! paths m)))))))]
+    (r/create-class
+     {:component-did-mount
+      (fn [this] (reset! resize #(update! this))
+        (.addEventListener js/window "resize" @resize) (update! this))
+      :component-did-update update!
+      :component-will-unmount #(.removeEventListener js/window "resize" @resize)
+      :reagent-render
+      (fn [view p]
+        (let [steps   (get-in view [:merged :pipelines p :steps])
+              by-node (model/problems->nodes (:problems view) (:pipeline-problems view) p)
+              back    (into {} (map (juxt :from :to)) (model/redirect-edges steps))
+              off?    (= :running (:state (:lock view)))]
+          [:div.canvas {:ref #(reset! el %)}
+           [arrows @paths]
+           (when-let [hp (seq (:header by-node))]
+             [:div.header-problems
+              (for [[k pr] (map-indexed vector hp)] ^{:key k} [:div.problem (pr-str pr)])])
+           (for [{:keys [group members concurrent?]} (model/steps->layout steps)]
+             ^{:key group}
+             [:div.group {:class (when concurrent? "concurrent")}
+              (when concurrent? [:div.muted "concurrent"])
+              [:div.members
+               (for [{:keys [index]} members]
+                 ^{:key index} [node p steps index (get by-node index) (back index) off?])]])]))})))

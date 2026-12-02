@@ -3,9 +3,9 @@
   <head><meta charset="utf-8"><title>switchfield</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
-      :root { --bg:#fff; --fg:#1a1a1a; --card:#f4f4f6; --line:#c8c8d0; --bad:#b00020; --warn:#fff3cd; --muted:#666; }
+      :root { --bg:#fff; --fg:#1a1a1a; --card:#f4f4f6; --line:#c8c8d0; --bad:#b00020; --warn:#fff3cd; --muted:#666; --arrow:#5a5ad0; }
       @media (prefers-color-scheme: dark) {
-        :root { --bg:#16161a; --fg:#e8e8ec; --card:#24242b; --line:#44444e; --bad:#ff6b81; --warn:#4a3d10; --muted:#999; }
+        :root { --bg:#16161a; --fg:#e8e8ec; --card:#24242b; --line:#44444e; --bad:#ff6b81; --warn:#4a3d10; --muted:#999; --arrow:#9a9aff; }
       }
       body { background:var(--bg); color:var(--fg); font:14px system-ui,sans-serif; margin:1rem; }
       .muted { color:var(--muted); font-weight:normal; }
@@ -17,6 +17,8 @@
       .group.concurrent .node { flex:1; margin:.2rem 0; }
       .problem, .error { color:var(--bad); font-family:monospace; white-space:pre-wrap; }
       .banner { background:var(--warn); padding:.5rem; border-radius:6px; margin:.5rem 0; font-weight:bold; }
+      .canvas { position:relative; padding-right:90px; }
+      .arrows { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
       .row { margin-top:.3rem; }
       .back { color:var(--muted); }
     </style></head>
