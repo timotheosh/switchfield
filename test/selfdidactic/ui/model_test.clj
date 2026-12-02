@@ -192,4 +192,5 @@
     (is (false? (m/draft-stale? merged :p [{:agent :a}])))
     (is (true? (m/draft-stale? merged :p [{:agent :b}])))
     (is (true? (m/draft-stale? merged :gone [])) "deleted on disk")
-    (is (false? (m/draft-stale? merged :new nil)) "new pipelines are never stale")))
+    (is (false? (m/draft-stale? merged :new nil)) "new pipeline, no pipeline of that name")
+    (is (true? (m/draft-stale? merged :p nil)) "stale when a pipeline of that name now exists")))

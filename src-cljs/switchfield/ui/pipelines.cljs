@@ -6,10 +6,6 @@
             [switchfield.ui.state :as state]
             [switchfield.ui.wizard :as wizard]))
 
-(defn- open-wizard! [draft]
-  (swap! state/app assoc :mode :wizard
-         :draft (assoc draft :step (if (:new? draft) 1 2) :dirty? false)))
-
 (defn- back-to-list! []
   (swap! state/app assoc :pipeline nil :mode nil :draft nil))
 
@@ -21,11 +17,11 @@
 
 (defn- resume! [{:keys [merged drafts]} nm]
   (let [{:keys [value original]} (get drafts nm)]
-    (open-wizard! {:name nm :saved-name nm :new? (not (contains? (:pipelines merged) nm))
+    (wizard/open! {:name nm :saved-name nm :new? (not (contains? (:pipelines merged) nm))
                    :value value :original original :saved-at (get-in drafts [nm :saved-at])})))
 
 (defn- new! []
-  (open-wizard! {:name nil :new? true :value {:steps []} :original nil}))
+  (wizard/open! {:name nil :new? true :value {:steps []} :original nil}))
 
 (defn- draft-buttons [view nm off?]
   (let [d (get-in view [:drafts nm])]
@@ -65,7 +61,7 @@
       [draft-buttons view p off?]
       [:button {:disabled off?
                 :on-click #(let [v (get-in merged [:pipelines p])]
-                             (open-wizard! {:name p :new? false :value v :original (:steps v)}))}
+                             (wizard/open! {:name p :new? false :value v :original (:steps v)}))}
        "Edit pipeline"])]
    [panels/buttons :pipelines p (model/item-layers (get owners [:pipelines p]) fragments) off?]
    [run/controls view run-rec p]

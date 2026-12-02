@@ -194,6 +194,10 @@
           (and (contains? drafts k) (not= own k)) "a draft with this name exists")))
 
 (defn draft-stale?
-  "True when an existing pipeline's merged steps differ from the draft's original."
+  "True when Save would overwrite something the draft did not start from: an
+  existing pipeline's merged steps differ from original, or (original nil, a
+  new pipeline) a pipeline of that name now exists."
   [merged nm original]
-  (boolean (and original (not= original (get-in merged [:pipelines nm :steps])))))
+  (boolean (if original
+             (not= original (get-in merged [:pipelines nm :steps]))
+             (contains? (:pipelines merged) nm))))
