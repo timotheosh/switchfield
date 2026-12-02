@@ -121,7 +121,9 @@
                     (let [c (:child (second (call s "GET" "/api/run")))]
                       (if (or c (> n 50)) c (do (Thread/sleep 100) (recur (inc n))))))]
         (is (= {:exit 7 :log log} child))
-        (is (re-find #"boom" (:text (second (call s "GET" (str "/api/log?path=" log)))))))
+        (is (re-find #"boom" (:text (second (call s "GET" (str "/api/log?path=" log))))))
+      (gt/sh! root "git" "checkout" "-q" "-b" "other")
+      (is (not (contains? (second (call s "GET" "/api/run")) :child)) "another branch's child is not shown"))
       (finally ((:stop s))))))
 
 (deftest clean-child-exit-adds-nothing

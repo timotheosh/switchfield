@@ -39,9 +39,10 @@
     (and (= "/api/run" path) (not (keyword? (:pipeline body)))) :missing-pipeline))
 
 (defn- child-status
-  "{:exit n :log path} when the last child started here has exited non-zero, else nil."
-  [{:keys [^Process process log]}]
-  (when (and process (not (.isAlive process)) (not (zero? (.exitValue process))))
+  "{:exit n :log path} when the last child started here, for this branch dir,
+  has exited non-zero, else nil."
+  [{:keys [^Process process log] child-dir :dir} dir]
+  (when (and process (= child-dir dir) (not (.isAlive process)) (not (zero? (.exitValue process))))
     {:exit (.exitValue process) :log log}))
 
 (defn- route
@@ -71,7 +72,7 @@
         (let [[lock record unfinished?] (run-state dir)]
           (reply 200 (cond-> {:entries (or (:entries record) []) :lock lock :unfinished? unfinished?
                               :file (:file record)}
-                       (child-status @child) (assoc :child (child-status @child)))))
+                       (child-status @child dir) (assoc :child (child-status @child dir)))))
 
         ["POST" "/api/run"]
         (let [[lock record unfinished?] (run-state dir)]
@@ -81,7 +82,7 @@
                      {:root root :dir dir :args cli-args :pipeline (:pipeline body) :java java
                       :restart? (:restart? body)
                       :worktree? (when unfinished? (saved-worktree record))})]
-              (reset! child r)
+              (reset! child (assoc r :dir dir))
               (reply 200 (dissoc r :process)))))
 
         ["GET" "/api/log"]
