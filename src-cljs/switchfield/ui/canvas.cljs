@@ -6,54 +6,28 @@
 
 (defonce dragging (r/atom nil))
 
-(defn- steps-path [p] [:pipelines p :steps])
-
-(defn- move! [p from to]
-  (when (and from (not= from to))
-    (state/apply! [{:op :move :path (steps-path p) :from from :to to}])))
-
-(defn- toggle-concurrent! [p i on?]
-  (state/apply! [(if on?
-                   {:op :assoc-in :path (conj (steps-path p) i :concurrent) :value true}
-                   {:op :dissoc-in :path (conj (steps-path p) i :concurrent)})]))
-
-(defn- set-redirect!
-  "Leaf ops only, so other :redirect keys (e.g. :verdict) are never rewritten."
-  [p i cur agent max]
-  (let [path (conj (steps-path p) i :redirect)]
-    (state/apply!
-     [(cond (str/blank? agent) {:op :dissoc-in :path path}
-            (nil? cur)         {:op :assoc-in :path path :value {:agent (keyword agent)}}
-            :else              {:op :assoc-in :path (conj path :agent) :value (keyword agent)})])))
-
-(defn- set-max! [p i max]
-  (let [path (conj (steps-path p) i :redirect :max)]
-    (state/apply! [(if max
-                     {:op :assoc-in :path path :value max}
-                     {:op :dissoc-in :path path})])))
-
 (defn- step-label [{:keys [agent command]}]
   (if agent
     (pr-str agent)
     (str "command " (first (or (:argv command) (:args command))))))
 
-(defn- redirect-controls [p steps i off?]
+(defn- redirect-controls [{:keys [redirect] set-max :max} steps i]
   (let [cur    (get-in steps [i :redirect])
         agents (distinct (keep :agent (take i steps)))
         max-n  (:max cur)]
     [:div.row
      [:label "Redirect to "
-      [:select {:disabled off? :value (some-> (:agent cur) name)
-                :on-change #(set-redirect! p i cur (.. % -target -value) max-n)}
+      [:select {:value (some-> (:agent cur) name)
+                :on-change #(redirect i (.. % -target -value))}
        [:option {:value ""} "none"]
        (for [a agents] ^{:key a} [:option {:value (name a)} (name a)])]]
      (when cur
        [:label " max "
         ^{:key (str i "-" max-n)}
-        [:input {:type "number" :min 1 :disabled off? :default-value max-n :style {:width "4em"}
+        [:input {:type "number" :min 1 :default-value max-n :style {:width "4em"}
                  :on-blur #(let [v (.. % -target -value)
                                  n (when-not (str/blank? v) (js/parseInt v 10))]
-                             (when (not= n max-n) (set-max! p i n)))}]])]))
+                             (when (not= n max-n) (set-max i n)))}]])]))
 
 (def ^:private status-icon
   {:pending "○" :ok "✓" :violations "⚠" :failed "✗" :redirected "↩"})
@@ -64,31 +38,37 @@
    [:span.muted (str " · attempts " attempts " · redirects " redirects " · violations " (count violations))]
    (when log [:span " " [:button {:on-click #(state/show-log! log)} "log"]])])
 
-(defn- node [p steps i problems back off? rs]
-  (let [{:keys [prompt concurrent] :as step} (nth steps i)]
+(defn- node [{:keys [editable? ops]} steps i problems back rs]
+  (let [{:keys [prompt] :as step} (nth steps i)
+        {:keys [move concurrent]} ops
+        conc? (boolean (:concurrent step))
+        move! (fn [from to] (when (and from (not= from to)) (move from to)))]
     ;; Only the handle is draggable: a draggable node breaks its inputs in Firefox.
     [:div.node {:data-i i
                 :class (when (seq problems) "bad")
                 :on-drag-over #(.preventDefault %)
-                :on-drop #(do (.preventDefault %) (when-not off? (move! p @dragging i)) (reset! dragging nil))}
+                :on-drop #(do (.preventDefault %) (when editable? (move! @dragging i)) (reset! dragging nil))}
      [:div.title
-      [:span.handle {:draggable (not off?) :title "Drag to reorder" :aria-hidden true
-                     :on-drag-start #(do (.setData (.-dataTransfer %) "text/plain" (str i)) (reset! dragging i))
-                     :on-drag-end #(reset! dragging nil)} "⠿ "]
+      (when editable?
+        [:span.handle {:draggable true :title "Drag to reorder" :aria-hidden true
+                       :on-drag-start #(do (.setData (.-dataTransfer %) "text/plain" (str i)) (reset! dragging i))
+                       :on-drag-end #(reset! dragging nil)} "⠿ "])
       [:b (str "#" i " ")] (step-label step) " " (when prompt [:span.muted (pr-str prompt)])
       (when back [:span.back (str " ↩ back to #" back)])]
      (when rs [run-badge rs])
      (for [[k pr] (map-indexed vector problems)]
        ^{:key k} [:div.problem (pr-str (dissoc pr :root))])
-     [:div.row
-      [:button {:disabled (or off? (zero? i)) :aria-label (str "Move step " i " up")
-                :on-click #(move! p i (dec i))} "↑"]
-      [:button {:disabled (or off? (= i (dec (count steps)))) :aria-label (str "Move step " i " down")
-                :on-click #(move! p i (inc i))} "↓"]
-      [:label [:input {:type "checkbox" :disabled off? :checked (boolean concurrent)
-                       :on-change #(toggle-concurrent! p i (.. % -target -checked))}]
-       " concurrent"]]
-     [redirect-controls p steps i off?]]))
+     (when editable?
+       [:<>
+        [:div.row
+         [:button {:disabled (zero? i) :aria-label (str "Move step " i " up")
+                   :on-click #(move! i (dec i))} "↑"]
+         [:button {:disabled (= i (dec (count steps))) :aria-label (str "Move step " i " down")
+                   :on-click #(move! i (inc i))} "↓"]
+         [:label [:input {:type "checkbox" :checked conc?
+                          :on-change #(concurrent i (.. % -target -checked))}]
+          " concurrent"]]
+        [redirect-controls ops steps i]])]))
 
 (defn- measure
   "Back-arrow paths from node DOM rects, relative to the container."
@@ -112,12 +92,15 @@
      ^{:key k} [:path {:d d :fill "none" :stroke "var(--arrow)" :stroke-width 1.5
                        :marker-end "url(#arrowhead)"}])])
 
-(defn canvas [view p run-steps]
+(defn canvas
+  "One map: :steps :problems :pipeline-problems :pipeline :run-steps :editable? :ops
+  (:ops = {:move (fn [from to]) :concurrent (fn [i on?]) :redirect (fn [i agent]) :max (fn [i n])}).
+  Without :editable? the step controls are not rendered."
+  [_]
   (let [el (atom nil) paths (r/atom []) resize (atom nil)
         update! (fn [this]
                   (when-let [e @el]
-                    (let [[_ view p] (r/argv this)
-          edges (model/redirect-edges (get-in view [:merged :pipelines p :steps]))]
+                    (let [edges (model/redirect-edges (:steps (second (r/argv this))))]
                       (when (every? #(.querySelector e (str "[data-i='" % "']")) (mapcat (juxt :from :to) edges))
                         (let [m (measure e edges)] (when (not= m @paths) (reset! paths m)))))))]
     (r/create-class
@@ -127,11 +110,9 @@
       :component-did-update update!
       :component-will-unmount #(.removeEventListener js/window "resize" @resize)
       :reagent-render
-      (fn [view p run-steps]
-        (let [steps   (get-in view [:merged :pipelines p :steps])
-              by-node (model/problems->nodes (:problems view) (:pipeline-problems view) p)
-              back    (into {} (map (juxt :from :to)) (model/redirect-edges steps))
-              off?    (= :running (:state (:lock view)))]
+      (fn [{:keys [steps problems pipeline-problems pipeline run-steps] :as props}]
+        (let [by-node (model/problems->nodes problems pipeline-problems pipeline)
+              back    (into {} (map (juxt :from :to)) (model/redirect-edges steps))]
           [:div.canvas {:ref #(reset! el %)}
            [arrows @paths]
            (when-let [hp (seq (:header by-node))]
@@ -143,4 +124,4 @@
               (when concurrent? [:div.muted "concurrent"])
               [:div.members
                (for [{:keys [index]} members]
-                 ^{:key index} [node p steps index (get by-node index) (back index) off? (get run-steps index)])]])]))})))
+                 ^{:key index} [node props steps index (get by-node index) (back index) (get run-steps index)])]])]))})))

@@ -2,7 +2,7 @@
   (:require [reagent.core :as r]
             [switchfield.ui.api :as api]))
 
-(defonce app (r/atom {:view nil :pipeline nil :error nil :tab :pipelines}))
+(defonce app (r/atom {:view nil :pipeline nil :mode nil :draft nil :error nil :tab :pipelines}))
 
 (def ^:private detached "HEAD is detached: check out a branch to use the switchfield UI.")
 
@@ -14,9 +14,10 @@
 (defn- show! [view]
   (if-let [err (:error view)]
     (swap! app assoc :error (pr-str err))
-    (swap! app (fn [s] (-> s (update :view merge view) (assoc :error nil)
-                           (update :pipeline #(or (when (contains? (get-in view [:merged :pipelines]) %) %)
-                                                  (first (keys (get-in view [:merged :pipelines])))))))))
+    (swap! app (fn [s] (let [s (-> s (update :view merge view) (assoc :error nil))
+                             gone? (and (:pipeline s)
+                                        (not (contains? (get-in view [:merged :pipelines]) (:pipeline s))))]
+                         (cond-> s gone? (assoc :pipeline nil :mode nil))))))
   view)
 
 (defn load! []
