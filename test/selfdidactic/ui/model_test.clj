@@ -89,3 +89,11 @@
     (is (= [cw] (get r 1)))
     (is (= [root hdr] (:header r)))
     (is (nil? (get r 0)))))
+
+(deftest item-layers
+  (let [frags [{:file ".switchfield/a.edn" :dir :repo}
+               {:file ".switchfield/b/a.edn" :dir :branch}]]
+    (is (= :repo-only (m/item-layers {:defined-in [".switchfield/a.edn"]} frags)))
+    (is (= :both (m/item-layers {:defined-in [".switchfield/a.edn" ".switchfield/b/a.edn"]} frags)))
+    (is (= :branch-only (m/item-layers {:defined-in [".switchfield/b/a.edn"]} frags)))
+    (is (nil? (m/item-layers nil frags)))))

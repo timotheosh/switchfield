@@ -2,7 +2,7 @@
   (:require [reagent.core :as r]
             [switchfield.ui.api :as api]))
 
-(defonce app (r/atom {:view nil :pipeline nil :error nil}))
+(defonce app (r/atom {:view nil :pipeline nil :error nil :tab :pipelines}))
 
 (defn- message [e]
   (let [{:keys [body]} (ex-data e)
@@ -24,3 +24,6 @@
 
 (defn apply! [ops]
   (-> (api/post! "/api/apply" {:ops ops}) (.then show!) (.catch fail!)))
+
+(defn post-view! [path body]
+  (-> (api/post! path body) (.then show!) (.catch fail!)))

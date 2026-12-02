@@ -95,3 +95,13 @@
         pipe (for [p pipeline-problems :when (= pipeline (:pipeline p))]
                [(if (integer? (:step p)) (:step p) :header) p])]
     (reduce (fn [acc [k p]] (update acc k (fnil conj []) p)) {} (concat spec pipe))))
+
+(defn item-layers
+  "Which fragment layers define an item: :repo-only, :both or :branch-only.
+  owner is the item's :owners entry; frags the view's :fragments."
+  [{:keys [defined-in]} frags]
+  (let [dir-of (into {} (map (juxt :file :dir)) frags)
+        dirs   (set (keep dir-of defined-in))]
+    (cond (and (dirs :repo) (dirs :branch)) :both
+          (dirs :repo) :repo-only
+          (dirs :branch) :branch-only)))
