@@ -1,6 +1,7 @@
 (ns switchfield.ui.core
   (:require [reagent.core :as r]
             [reagent.dom.client :as rdc]
+            [selfdidactic.ui.model :as model]
             [switchfield.ui.canvas :as canvas]
             [switchfield.ui.panels :as panels]
             [switchfield.ui.raw :as raw]
@@ -9,6 +10,25 @@
 
 (def tabs [[:pipelines "Pipelines"] [:agents "Agents"] [:harnesses "Harnesses"]
            [:prompts "Prompts"] [:skills "Skills"] [:raw "Raw EDN"]])
+
+(defn- pipeline-header
+  "Picker, layer badge and item buttons for the selected pipeline; New pipeline."
+  [{:keys [merged owners fragments lock]} pipeline]
+  (let [off?   (= :running (:state lock))
+        dir-of (into {} (map (juxt :file :dir)) fragments)
+        owner  (get owners [:pipelines pipeline])]
+    [:div
+     (if pipeline
+       [:div.row
+        [:label "Pipeline "
+         [:select {:value (name pipeline)
+                   :on-change #(swap! state/app assoc :pipeline (keyword (.. % -target -value)))}
+          (for [p (keys (:pipelines merged))]
+            ^{:key p} [:option {:value (name p)} (name p)])]]
+        " " [:span.badge (some-> (dir-of (:winner owner)) name)]
+        [panels/buttons :pipelines pipeline (model/item-layers owner fragments) off?]]
+       [:div.muted "No pipelines yet."])
+     [panels/new-item :pipelines merged off?]]))
 
 (defn app []
   (let [{:keys [view pipeline error tab] run-rec :run} @state/app
@@ -26,11 +46,7 @@
         (case tab
           :pipelines
           [:div
-           [:label "Pipeline "
-            [:select {:value (some-> pipeline name)
-                      :on-change #(swap! state/app assoc :pipeline (keyword (.. % -target -value)))}
-             (for [p (keys (get-in view [:merged :pipelines]))]
-               ^{:key p} [:option {:value (name p)} (name p)])]]
+           [pipeline-header view pipeline]
            (when pipeline [run/controls view run-rec pipeline])
            (when pipeline [canvas/canvas view pipeline (run/overlay view run-rec pipeline)])
            [run/log-pane]]
@@ -38,5 +54,5 @@
           [panels/panel view tab])])]))
 
 (defn init []
-  (state/load!)
+  (.catch (state/load!) state/fail!)
   (.render (rdc/create-root (js/document.getElementById "app")) (r/as-element [app])))

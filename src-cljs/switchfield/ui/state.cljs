@@ -4,31 +4,45 @@
 
 (defonce app (r/atom {:view nil :pipeline nil :error nil :tab :pipelines}))
 
+(def ^:private detached "HEAD is detached: check out a branch to use the switchfield UI.")
+
 (defn- message [e]
   (let [{:keys [body]} (ex-data e)
         body (if (map? body) (or (:error body) body) body)]
-    (str (or body (ex-message e) e))))
+    (if (= :detached-head body) detached (str (or body (ex-message e) e)))))
 
 (defn- show! [view]
   (if-let [err (:error view)]
-    (swap! app assoc :error (if (= :detached-head err)
-                              "HEAD is detached: check out a branch to use the switchfield UI."
-                              (pr-str err)))
+    (swap! app assoc :error (pr-str err))
     (swap! app (fn [s] (-> s (update :view merge view) (assoc :error nil)
                            (update :pipeline #(or (when (contains? (get-in view [:merged :pipelines]) %) %)
                                                   (first (keys (get-in view [:merged :pipelines])))))))))
   view)
 
-(defn fail! [e] (swap! app assoc :error (message e)))
-
 (defn load! []
-  (-> (api/get! "/api/timetable") (.then show!) (.catch fail!)))
+  (-> (api/get! "/api/timetable") (.then show!)))
+
+(defn fail!
+  "Show a request error; on a branch change reload the timetable first (nil then)."
+  [e]
+  (let [{:keys [error branch]} (:body (ex-data e))]
+    (if (= :branch-changed error)
+      (do (-> (load!)
+              (.then #(swap! app assoc :error (str "The checked-out branch changed to " branch "; reloaded.")))
+              (.catch #(swap! app assoc :error (message %))))
+          nil)
+      (swap! app assoc :error (message e)))))
+
+(defn post!
+  "POST with the branch the page loaded, so the server can refuse a stale page."
+  [path body]
+  (api/post! path (assoc body :branch (get-in @app [:view :branch]))))
 
 (defn apply! [ops]
-  (-> (api/post! "/api/apply" {:ops ops}) (.then show!) (.catch fail!)))
+  (-> (post! "/api/apply" {:ops ops}) (.then show!) (.catch fail!)))
 
 (defn post-view! [path body]
-  (-> (api/post! path body) (.then show!) (.catch fail!)))
+  (-> (post! path body) (.then show!) (.catch fail!)))
 
 (defn set-run!
   "Store the polled run record and refresh the lock (it drives editing disabled)."

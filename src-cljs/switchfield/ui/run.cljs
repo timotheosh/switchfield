@@ -1,7 +1,6 @@
 (ns switchfield.ui.run
   (:require [reagent.core :as r]
             [selfdidactic.ui.model :as model]
-            [switchfield.ui.api :as api]
             [switchfield.ui.state :as state]))
 
 (def ^:private exit-text
@@ -43,24 +42,32 @@
       :reagent-render (fn [] nil)})))
 
 (defn- start! [pipeline restart?]
-  (-> (api/post! "/api/run" {:pipeline pipeline :restart? restart?})
+  (-> (state/post! "/api/run" {:pipeline pipeline :restart? restart?})
       (.then #(do (swap! state/app assoc :fast-until (+ (js/Date.now) 15000)) (state/poll!)))
       (.catch state/fail!)))
 
-(defn controls [view run pipeline]
-  (let [running?    (= :running (:state (:lock view)))
+(defn controls
+  "Run (hidden while a run is unfinished: the CLI would resume it anyway),
+  Resume and Restart; Run and Resume are disabled on a running or stale lock."
+  [view run pipeline]
+  (let [lock        (:state (:lock view))
+        running?    (= :running lock)
         {hp :pipeline rv :rv} (run-data view run)
         unfinished? (and (:unfinished? run) (not running?))]
     [:div.runbar
      [:div.row
-      [:button {:disabled running? :on-click #(start! pipeline false)} "Run"]
+      (when-not unfinished?
+        [:button {:disabled (or running? (= :stale lock)) :on-click #(start! pipeline false)} "Run"])
       (when unfinished?
         [:<>
-         [:button {:class "primary" :on-click #(start! (or hp pipeline) false)} "Resume"]
+         [:button {:class "primary" :disabled (= :stale lock) :on-click #(start! (or hp pipeline) false)} "Resume"]
          [:button {:on-click #(when (js/confirm (model/restart-confirm-text rv (:root view)))
                                 (start! (or hp pipeline) true))} "Restart"]])
-      (when (= :stale (:state (:lock view)))
+      (when (= :stale lock)
         [:div.banner "A previous run's lock is stale (its process is gone). Clear it with `switchfield --force-unlock` (or run again with --force-unlock)."])]
+     (when-let [{:keys [exit log]} (:child run)]
+       [:div.error {:role "alert"} (str "Run exited with code " exit " ")
+        [:button {:on-click #(state/show-log! log)} "show log"]])
      (when-let [e (:run-error @state/app)] [:div.error {:role "alert"} (str "Run status: " e)])
      (when (:overlay-stale? rv)
        [:div.muted "The pipeline changed since this run; step statuses are hidden."])

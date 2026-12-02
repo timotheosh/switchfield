@@ -66,13 +66,16 @@
 
 (defn- node [p steps i problems back off? rs]
   (let [{:keys [prompt concurrent] :as step} (nth steps i)]
-    [:div.node {:draggable (not off?) :data-i i
+    ;; Only the handle is draggable: a draggable node breaks its inputs in Firefox.
+    [:div.node {:data-i i
                 :class (when (seq problems) "bad")
-                :on-drag-start #(reset! dragging i)
-                :on-drag-end #(reset! dragging nil)
                 :on-drag-over #(.preventDefault %)
                 :on-drop #(do (.preventDefault %) (when-not off? (move! p @dragging i)) (reset! dragging nil))}
-     [:div.title [:b (str "#" i " ")] (step-label step) " " (when prompt [:span.muted (pr-str prompt)])
+     [:div.title
+      [:span.handle {:draggable (not off?) :title "Drag to reorder" :aria-hidden true
+                     :on-drag-start #(do (.setData (.-dataTransfer %) "text/plain" (str i)) (reset! dragging i))
+                     :on-drag-end #(reset! dragging nil)} "⠿ "]
+      [:b (str "#" i " ")] (step-label step) " " (when prompt [:span.muted (pr-str prompt)])
       (when back [:span.back (str " ↩ back to #" back)])]
      (when rs [run-badge rs])
      (for [[k pr] (map-indexed vector problems)]

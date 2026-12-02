@@ -24,9 +24,15 @@
     :agents {:harness (or (first (keys (:harnesses merged))) :opencode) :model "provider/model"}
     :harnesses {:command (name nm)}
     :prompts {:path (str "prompts/" (name nm) ".md")}
-    :skills {:path (str "skills/" (name nm))}))
+    :skills {:path (str "skills/" (name nm))}
+    :pipelines {:steps [{:command {:args ["echo" "hello"]}}]}))
 
 (defonce selected (r/atom {}))
+
+(defn- select!
+  "Pipelines are selected in the app state (the canvas picker); other roots here."
+  [root nm]
+  (if (= :pipelines root) (swap! state/app assoc :pipeline nm) (swap! selected assoc root nm)))
 
 (defonce tick (r/atom 0)) ; bumped to remount uncontrolled inputs from the stored value
 
@@ -84,7 +90,9 @@
 (defn- confirm-post! [msg path body]
   (when (js/confirm msg) (state/post-view! path body)))
 
-(defn- buttons [root nm layers off?]
+(defn buttons
+  "Remove branch override, or Delete and (repo-wide only) Create branch override."
+  [root nm layers off?]
   (let [item [root nm]]
     [:div.row
      (case layers
@@ -103,7 +111,9 @@
           [:button {:disabled off? :on-click #(state/post-view! "/api/override" {:op :create :item item})}
            "Create branch override"])])]))
 
-(defn- new-item [root merged off?]
+(defn new-item
+  "Name input and New button: adds root/name with a default value and selects it."
+  [root merged off?]
   (let [name* (r/atom "")]
     (fn [root merged off?]
       (let [s  (str/trim @name*)
@@ -114,9 +124,9 @@
          [:input {:placeholder "name" :disabled off? :value @name* :on-change #(reset! name* (.. % -target -value))}]
          [:button {:disabled (or off? bad)
                    :on-click #(do (state/apply! [{:op :assoc-in :path [root nm] :value (default root nm merged)}])
-                                  (swap! selected assoc root nm)
+                                  (select! root nm)
                                   (reset! name* ""))}
-          "New"]
+          (if (= :pipelines root) "New pipeline" "New")]
          (when (and (not (str/blank? s)) (not ok?)) [:span.problem " letters, digits, _ and - only"])
          (when (and ok? bad) [:span.problem " already exists"])]))))
 
