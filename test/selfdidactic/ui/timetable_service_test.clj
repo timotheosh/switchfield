@@ -84,3 +84,37 @@
     (let [v (svc/view root "main")]
       (is (:error (last (:fragments v))))
       (is (empty? (:problems v))))))
+
+(def evil (keyword "../../x"))
+
+(defn- outside? [root] (.exists (io/file root ".." "x.edn")))
+
+(deftest writes-stay-under-switchfield
+  (let [root (project)]
+    (is (:error (svc/apply-ops! root "main" [{:op :assoc-in :path [evil :a] :value 1}])))
+    (is (:error (svc/create-override! root "main" [evil :a])))
+    (is (not (outside? root)))
+    (is (not (.exists (io/file root ".switchfield/../../x.edn"))))))
+
+(deftest save-text-rejects-trailing-garbage
+  (let [root (project)]
+    (is (:error (svc/save-text! root "main" ".switchfield/example-prompts.edn" "{} [1")))))
+
+(deftest override-edge-cases
+  (let [root (project)]
+    (is (:error (svc/create-override! root "feat/x" [:agents :nobody])))
+    (is (not (.exists (io/file root ".switchfield/feat%2Fx/agents.edn"))))))
+
+(deftest pipeline-problems-per-step
+  (let [root (project)
+        v (svc/apply-ops!
+           root "main"
+           [{:op :assoc-in :path [:agents :test-writer :writes] :value ["src/"]}
+            {:op :assoc-in :path [:pipelines :p2]
+             :value {:steps [{:agent :test-writer :prompt :test-writer :concurrent true}
+                             {:agent :reviewer :prompt :correctness-review
+                              :verdict :findings :redirect {:agent :ghost}}]}}])
+        ps (:pipeline-problems v)]
+    (is (some #(and (= :concurrent-writes (:problem %)) (= :p2 (:pipeline %)) (= 0 (:step %))) ps))
+    (is (some #(and (= :unknown-redirect-agent (:problem %)) (= :p2 (:pipeline %)) (= 1 (:step %))) ps))
+    (is (empty? (:pipeline-problems (svc/view (project) "main"))))))

@@ -6,11 +6,27 @@
             [selfdidactic.timetable :as timetable]
             [selfdidactic.ui.fragments :as fragments]))
 
+(defn- read-one-map
+  "Read text that must hold exactly one EDN form, a map."
+  [text]
+  (with-open [r (java.io.PushbackReader. (java.io.StringReader. text))]
+    (let [d (edn/read {:eof ::eof} r)]
+      (if (and (map? d) (= ::eof (edn/read {:eof ::eof} r)))
+        d
+        (throw (ex-info "not a single EDN map" {}))))))
+
 (defn- parse [frag]
   (try
-    (let [d (edn/read-string (:text frag))]
-      (if (map? d) (assoc frag :data d) (assoc frag :error "not a single EDN map")))
+    (assoc frag :data (read-one-map (:text frag)))
     (catch Exception e (assoc frag :error (ex-message e)))))
+
+(defn- canon [root rel] (.getCanonicalFile (io/file root rel)))
+
+(defn- branch-dir-ok?
+  "True when the branch's dir is a strict child of <root>/.switchfield/."
+  [root branch]
+  (= (canon root ".switchfield")
+     (.getParentFile (canon root (str ".switchfield/" (pipeline/encode-branch branch))))))
 
 (defn- order [frags]
   (vec (sort-by (juxt #(if (= :repo (:dir %)) 0 1) :file) frags)))
@@ -20,6 +36,7 @@
   [root branch]
   (vec (for [[kind rel] [[:repo ".switchfield"]
                          [:branch (str ".switchfield/" (pipeline/encode-branch branch))]]
+             :when (or (= :repo kind) (branch-dir-ok? root branch))
              f (sort-by #(.getName %) (.listFiles (io/file root rel)))
              :when (and (.isFile f) (.endsWith (.getName f) ".edn"))]
          {:file (str rel "/" (.getName f)) :dir kind :text (slurp f)})))
@@ -41,14 +58,34 @@
     {:merged    merged
      :problems  (vec (timetable/problems merged))
      :fragments (mapv #(select-keys % [:file :dir :text :error]) frags)
+     :pipeline-problems
+     (vec (for [[pname {:keys [steps]}] (:pipelines merged)
+                p (try (doall (concat (mapcat #(pipeline/redirect-problems steps %1 %2) (range) steps)
+                                      (mapcat #(pipeline/concurrent-problems merged %1 %2) (range) steps)
+                                      (pipeline/agent-problems merged steps)))
+                       ;; spec-invalid shapes can crash these checks; :problems already reports them
+                       (catch Exception _ nil))]
+            (assoc p :pipeline pname)))
      :owners    (update-vals (owners frags) #(assoc % :winner (peek (:defined-in %))))}))
 
 (defn view [root branch] (view* (fragment-files root branch)))
 
-(defn- write! [root frags files]
-  (doseq [f frags :when (files (:file f))]
-    (io/make-parents (io/file root (:file f)))
-    (spit (io/file root (:file f)) (:text f))))
+(defn- write!
+  "Write the named fragments; nil on success, or {:error} with nothing written
+  when a target is not directly inside <root>/.switchfield/ (or the branch's dir)."
+  [root branch frags files]
+  (let [fs (filter #(files (:file %)) frags)
+        ok? (fn [{:keys [file dir]}]
+              (and (or (= :repo dir) (branch-dir-ok? root branch))
+                   (= (canon root (if (= :repo dir)
+                                    ".switchfield"
+                                    (str ".switchfield/" (pipeline/encode-branch branch))))
+                      (.getParentFile (canon root file)))))]
+    (if-let [bad (first (remove ok? fs))]
+      {:error (str "refusing to write outside .switchfield/: " (:file bad))}
+      (doseq [f fs]
+        (io/make-parents (io/file root (:file f)))
+        (spit (io/file root (:file f)) (:text f))))))
 
 (defn- apply-op-to [frags {:keys [path] :as op}]
   (let [frags (mapv parse frags)
@@ -76,7 +113,7 @@
                   {:frags frags0 :files #{}} ops)]
     (if (:error r)
       r
-      (do (write! root (:frags r) (:files r))
+      (or (write! root branch (:frags r) (:files r))
           (view* (:frags r))))))
 
 (defn save-text!
@@ -88,8 +125,8 @@
       (not-any? #(= file (:file %)) frags) {:error (str "unknown fragment " file)}
       bad {:error bad}
       :else (let [frags (mapv #(if (= file (:file %)) (assoc % :text text) %) frags)]
-              (write! root frags #{file})
-              (view* frags)))))
+              (or (write! root branch frags #{file})
+                  (view* frags))))))
 
 (defn- branch-file [branch root-key]
   (str ".switchfield/" (pipeline/encode-branch branch) "/" (name root-key) ".edn"))
@@ -101,24 +138,27 @@
         file (branch-file branch root-key)
         frag (or (first (filter #(= file (:file %)) frags))
                  {:file file :dir :branch :text "{}"})
+        value (get-in (:merged (view* frags)) item)
         {:keys [text unsupported]}
-        (fragments/apply-op (:text frag)
-                            {:op :assoc-in :path item
-                             :value (get-in (:merged (view* frags)) item)})]
-    (if unsupported
-      {:error unsupported}
-      (let [frags (order (conj (vec (remove #(= file (:file %)) frags)) (assoc frag :text text)))]
-        (write! root frags #{file})
-        (view* frags)))))
+        (when (some? value)
+          (fragments/apply-op (:text frag) {:op :assoc-in :path item :value value}))]
+    (cond
+      (nil? value) {:error (str "no such item " item)}
+      unsupported {:error unsupported}
+      :else (let [frags (order (conj (vec (remove #(= file (:file %)) frags))
+                                     (assoc frag :text text)))]
+              (or (write! root branch frags #{file})
+                  (view* frags))))))
 
 (defn remove-override!
   "Remove the item from every branch fragment that defines it."
   [root branch item]
   (let [frags (mapv parse (fragment-files root branch))
         hit? #(and (= :branch (:dir %)) (defines? % item))
-        out (mapv #(if (hit? %)
-                     (assoc % :text (:text (fragments/apply-op (:text %) {:op :dissoc-in :path item})))
-                     %)
-                  frags)]
-    (write! root out (set (map :file (filter hit? frags))))
-    (view* out)))
+        res (into {} (for [f frags :when (hit? f)]
+                       [(:file f) (fragments/apply-op (:text f) {:op :dissoc-in :path item})]))]
+    (if-let [u (some :unsupported (vals res))]
+      {:error u}
+      (let [out (mapv #(if-let [r (res (:file %))] (assoc % :text (:text r)) %) frags)]
+        (or (write! root branch out (set (keys res)))
+            (view* out))))))

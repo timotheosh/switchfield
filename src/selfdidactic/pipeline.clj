@@ -71,7 +71,7 @@
   [groups i]
   (first (keep-indexed (fn [g indexes] (when (some #{i} indexes) g)) groups)))
 
-(defn- concurrent-problems
+(defn concurrent-problems
   "Calculate the problems of a :concurrent step. Concurrent agents share one
   working tree, so a change cannot be attributed to one of them: none may
   write. A redirect would have to replay the whole group."
@@ -401,7 +401,7 @@
     (command-step-problems i step)
     (agent-reference-problems timetable prompt-texts i step)))
 
-(defn- agent-problems [timetable steps]
+(defn agent-problems [timetable steps]
   (let [names  (distinct (keep :agent steps))
         agents (into {} (for [n names :let [a (get-in timetable [:agents n])] :when a]
                           [n a]))]
