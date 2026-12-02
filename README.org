@@ -450,15 +450,26 @@ exit codes are in the table above.
 prints its address (default =http://127.0.0.1:7777=; change the port with
 =--ui-port=). It is a local, single-user tool with no authentication: it binds
 =127.0.0.1= only, answers 403 to a request whose =Host= header is not
-=127.0.0.1:<port>= or =localhost:<port>=, and rejects a POST whose
-=Content-Type= is not =application/edn=. It works on the checkout it is started
-in (the git top level, on the branch checked out at that moment; the branch is
-fixed at start, and a detached HEAD is reported instead of served).
+=127.0.0.1:<port>= or =localhost:<port>=, and answers 415 to a POST whose
+=Content-Type= is not =application/edn= (400 to a malformed request). It works
+on the checkout it is started in (the git top level). The branch is read on
+every request: the page shows the branch checked out now, every API route
+answers 409 on a detached HEAD, and a change made by a page loaded on another
+branch is refused with 409; the page then reloads and says so.
+
+=--ui= passes only =--config=, =--spec= (relative paths made absolute) and
+=--allow-dirty= on to the runs it starts; =--ui= together with =--restart=,
+=--force-unlock=, =--validate=, =--generate-agents=, =--existing=,
+=--pipeline=, =--worktree= or =--no-worktree= is a usage error (exit 2).
 
 *** Editing
-- The canvas shows the pipeline as nodes: drag to reorder steps, group steps as
-  a concurrent group, and set a redirect target (drawn as a back-arrow).
-  Timetable validation problems appear on the node they belong to.
+- The canvas shows the pipeline as nodes: drag a node by its handle (⠿) or use
+  ↑/↓ to reorder steps, group steps as a concurrent group, and set a redirect
+  target (drawn as a back-arrow).
+  Timetable validation problems appear on the node they belong to. Pipelines
+  are items too: the canvas header shows the selected pipeline's badge, its
+  override and Delete buttons, and *New pipeline* (one =echo hello= command
+  step to start from).
 - Agents, harnesses, prompts (the path only) and skills have forms. The Raw EDN
   tab edits the actual source fragment, never a merged timetable.
 - Each item is badged repo-wide (=.switchfield/=) or branch override
@@ -467,17 +478,24 @@ fixed at start, and a detached HEAD is reported instead of served).
   shape the editor cannot place is refused; make it in Raw EDN.
 
 *** Running
-*Run* starts the CLI as a subprocess, so the lock, resume, =--restart= and
-exit codes 3, 4 and 5 behave exactly as on the command line. Progress is
-polled from the run record =.switchfield/<branch>/runs/<run-id>.edn=; the
-child's own output goes to =.switchfield/<branch>/ui-run.log=. Stopping the UI
-leaves a running child alone. An unfinished run is resumed by default;
+*Run* starts the CLI as a subprocess (via =clojure.main=, with =--headless=,
+and for an unfinished run in the saved run's worktree or in-place mode), so the
+lock, resume, =--restart= and exit codes 3, 4 and 5 are the command line's.
+Progress is polled from the run record =.switchfield/<branch>/runs/<run-id>.edn=;
+the child's own output goes to =.switchfield/<branch>/logs/ui-run.log=, and a
+child that exits with a non-zero code is reported with a button that shows
+that log. Stopping the UI server process leaves a running child alone (it
+ignores the SIGINT/SIGHUP sent to the terminal's process group). While a run
+is unfinished, *Run* is hidden: the CLI resumes the saved run whichever
+pipeline is selected. Run and Resume are disabled while the lock is stale. An
+unfinished run is resumed by default;
 *Restart* asks for confirmation first and does what =--restart= does (see the
 warning under [[#resuming-and-restarting-a-run][Resuming and restarting a run]]): it restores the work directory (the run's
 worktree, or the project root for an in-place run) to the run's starting
 snapshot, deleting files created since and discarding the work of completed
 stages and any uncommitted or untracked changes there. Gitignored files are
-left alone; run history, run records and logs are kept. For an in-place run,
+left alone; run history, run records and logs are kept; refs, HEAD and the
+index are not touched, nor (for a worktree run) is the main checkout. For an in-place run,
 =.switchfield/= fragments edited since the run began are reverted too.
 
 *** Edit lock
