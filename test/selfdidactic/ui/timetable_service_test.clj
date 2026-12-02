@@ -133,3 +133,15 @@
     (is (some #(and (= :concurrent-writes (:problem %)) (= :p2 (:pipeline %)) (= 0 (:step %))) ps))
     (is (some #(and (= :unknown-redirect-agent (:problem %)) (= :p2 (:pipeline %)) (= 1 (:step %))) ps))
     (is (empty? (:pipeline-problems (svc/view (project) "main"))))))
+
+(deftest preview-ops-writes-nothing
+  (let [root (project)
+        snap #(into {} (for [f (file-seq (io/file root)) :when (.isFile f)] [(str f) (slurp f)]))
+        before (snap)
+        r (svc/preview-ops root "main"
+                           [{:op :assoc-in :path [:agents :reviewer :writes] :value "x"}
+                            {:op :assoc-in :path [:skills :s1] :value {}}])]
+    (is (= [".switchfield/example-agents.edn" ".switchfield/skills.edn"] (:files r)))
+    (is (= "x" (get-in r [:view :merged :agents :reviewer :writes])))
+    (is (seq (get-in r [:view :problems])))
+    (is (= before (snap)))))

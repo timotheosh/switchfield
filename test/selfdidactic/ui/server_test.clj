@@ -137,3 +137,25 @@
       (Thread/sleep 1500)
       (is (not (contains? (second (call s "GET" "/api/run")) :child)))
       (finally ((:stop s))))))
+
+(deftest drafts-and-preview
+  (with-server [s root]
+    (let [[st r] (call s "POST" "/api/draft" :body {:branch "main" :name :wip :value {:a 1} :original nil})]
+      (is (= 200 st))
+      (is (string? (:saved-at r))))
+    (is (= {:a 1} (get-in (second (call s "GET" "/api/timetable")) [:drafts :wip :value])))
+    (is (= [200 {:ok true}] (call s "POST" "/api/draft/discard" :body {:branch "main" :name :wip})))
+    (is (= {} (:drafts (second (call s "GET" "/api/timetable")))))
+    (let [[st r] (call s "POST" "/api/preview"
+                       :body {:branch "main"
+                              :ops [{:op :move :path [:pipelines :development :steps] :from 0 :to 1}]})]
+      (is (= 200 st))
+      (is (= :implementer (get-in r [:view :merged :pipelines :development :steps 0 :agent])))
+      (is (= [".switchfield/example-pipeline.edn"] (:files r))))
+    (is (re-find #"test-writer(?s).*implementer"
+                 (slurp (io/file root ".switchfield/example-pipeline.edn"))))
+    (is (= 400 (first (call s "POST" "/api/draft" :raw "[1]"))))
+    (is (= 400 (first (call s "POST" "/api/draft" :body {:branch "main" :value 1}))))
+    (is (= 400 (first (call s "POST" "/api/draft/discard" :body {:branch "main"}))))
+    (is (= 400 (first (call s "POST" "/api/preview" :body {:branch "main" :ops [{:op :frob}]}))))
+    (is (= 409 (first (call s "POST" "/api/draft" :body {:branch "other" :name :a}))))))

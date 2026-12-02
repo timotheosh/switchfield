@@ -5,6 +5,7 @@
             [clojure.string :as str]
             [selfdidactic.git :as git]
             [selfdidactic.pipeline :as pipeline]
+            [selfdidactic.ui.drafts :as drafts]
             [selfdidactic.ui.model :as model]
             [selfdidactic.ui.runs :as runs]
             [selfdidactic.ui.timetable-service :as svc])
@@ -32,9 +33,10 @@
     (and (= "POST" method) (not (map? body))) :body-not-a-map
     (and (= "GET /api/log" (str method " " path)) (nil? query)) :missing-path
     (not= "POST" method) nil
-    (and (= "/api/apply" path)
+    (and (#{"/api/apply" "/api/preview"} path)
          (not (and (sequential? (:ops body)) (every? #(and (map? %) (op-kinds (:op %))) (:ops body)))))
     :bad-ops
+    (and (#{"/api/draft" "/api/draft/discard"} path) (not (keyword? (:name body)))) :bad-name
     (and (= "/api/override" path) (not (#{:create :remove} (:op body)))) :bad-op
     (and (= "/api/run" path) (not (keyword? (:pipeline body)))) :missing-pipeline))
 
@@ -60,9 +62,13 @@
       :else
       (case [method path]
         ["GET" "/api/timetable"]
-        (reply 200 (assoc (svc/view root branch) :branch branch :root root :lock (runs/lock-state dir)))
+        (reply 200 (assoc (svc/view root branch) :branch branch :root root :lock (runs/lock-state dir)
+                                              :drafts (drafts/read-all root branch)))
 
         ["POST" "/api/apply"] (reply 200 (svc/apply-ops! root branch (:ops body)))
+        ["POST" "/api/preview"] (reply 200 (svc/preview-ops root branch (:ops body)))
+        ["POST" "/api/draft"] (reply 200 (drafts/write! root branch (:name body) (:value body) (:original body)))
+        ["POST" "/api/draft/discard"] (reply 200 (drafts/discard! root branch (:name body)))
         ["POST" "/api/save"] (reply 200 (svc/save-text! root branch (:file body) (:text body)))
         ["POST" "/api/override"]
         (reply 200 ((case (:op body) :create svc/create-override! :remove svc/remove-override!)

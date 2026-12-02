@@ -22,7 +22,7 @@
 
 (defn- canon [root rel] (.getCanonicalFile (io/file root rel)))
 
-(defn- branch-dir-ok?
+(defn branch-dir-ok?
   "True when the branch's dir is a strict child of <root>/.switchfield/."
   [root branch]
   (= (canon root ".switchfield")
@@ -112,20 +112,32 @@
       {:file file :frags (order (conj (vec (remove #(= file (:file %)) frags))
                                       (assoc frag :text text)))})))
 
+(defn- run-ops
+  "Fold ops over the fragments: {:frags :files} or {:error}."
+  [root branch ops]
+  (reduce (fn [{:keys [frags files]} op]
+            (let [r (apply-op-to frags op)]
+              (if (:error r)
+                (reduced r)
+                {:frags (:frags r) :files (conj files (:file r))})))
+          {:frags (fragment-files root branch) :files #{}} ops))
+
 (defn apply-ops!
   "Apply ops in order to the fragment that owns each path; write only if all apply."
   [root branch ops]
-  (let [frags0 (fragment-files root branch)
-        r (reduce (fn [{:keys [frags files]} op]
-                    (let [r (apply-op-to frags op)]
-                      (if (:error r)
-                        (reduced r)
-                        {:frags (:frags r) :files (conj files (:file r))})))
-                  {:frags frags0 :files #{}} ops)]
+  (let [r (run-ops root branch ops)]
     (if (:error r)
       r
       (or (write! root branch (:frags r) (:files r))
           (view* (:frags r))))))
+
+(defn preview-ops
+  "What apply-ops! would produce, without writing: {:view :files [rel ...]} or {:error}."
+  [root branch ops]
+  (let [r (run-ops root branch ops)]
+    (if (:error r)
+      r
+      {:view (view* (:frags r)) :files (vec (sort (:files r)))})))
 
 (defn save-text!
   "Replace one fragment's text; it must be a single EDN map."
