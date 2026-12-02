@@ -1,5 +1,6 @@
 (ns selfdidactic.ui.model
-  "Pure view model over a run record and a pipeline's steps. Portable clj/cljs.")
+  "Pure view model over a run record and a pipeline's steps. Portable clj/cljs."
+  (:require [clojure.string]))
 
 (declare steps->layout)
 
@@ -129,3 +130,56 @@
        "."
        (when-not worktree?
          " This is an in-place run: .switchfield/ fragments edited since the run began are reverted too.")))
+
+;; ---- pure draft operations (pipeline wizard) ----
+
+(defn draft-add-step [draft step] (update draft :steps (fnil conj []) step))
+
+(defn- prune-redirects
+  "Drop :redirect from steps whose agent no longer appears as an :agent of an earlier step."
+  [steps]
+  (vec (map-indexed
+        (fn [i s]
+          (if-let [a (get-in s [:redirect :agent])]
+            (if (some #(= a (:agent %)) (subvec steps 0 i)) s (dissoc s :redirect))
+            s))
+        steps)))
+
+(defn draft-remove-step [draft i]
+  (let [steps (vec (:steps draft))]
+    (if (< -1 i (count steps))
+      (assoc draft :steps (prune-redirects (into (subvec steps 0 i) (subvec steps (inc i)))))
+      draft)))
+
+(defn draft-move-step
+  "Move step from to its final index to (as fragments :move)."
+  [draft from to]
+  (let [steps (vec (:steps draft)) n (count steps)]
+    (if (and (< -1 from n) (< -1 to n))
+      (let [without (into (subvec steps 0 from) (subvec steps (inc from)))]
+        (assoc draft :steps (vec (concat (take to without) [(steps from)] (drop to without)))))
+      draft)))
+
+(defn draft-set-concurrent [draft i on?]
+  (update-in draft [:steps i] #(if on? (assoc % :concurrent true) (dissoc % :concurrent))))
+
+(defn draft-set-redirect
+  "nil or blank agent clears :redirect; otherwise sets :agent (as keyword), keeping other keys."
+  [draft i agent]
+  (let [a (if (string? agent) (not-empty (clojure.string/trim agent)) agent)]
+    (if a
+      (update-in draft [:steps i :redirect] assoc :agent (keyword a))
+      (update-in draft [:steps i] dissoc :redirect))))
+
+(defn draft-set-redirect-max [draft i n]
+  (update-in draft [:steps i :redirect] #(if (nil? n) (dissoc % :max) (assoc % :max n))))
+
+(defn draft-set-step-field [draft i k v]
+  (update-in draft [:steps i] #(if (nil? v) (dissoc % k) (assoc % k v))))
+
+(defn draft-save-ops
+  "original nil: a new pipeline; otherwise its saved :steps."
+  [name draft original]
+  (cond (nil? original) [{:op :assoc-in :path [:pipelines name] :value draft}]
+        (= (:steps draft) original) []
+        :else [{:op :assoc-in :path [:pipelines name :steps] :value (:steps draft)}]))

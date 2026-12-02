@@ -134,3 +134,48 @@
     (testing "empty steps, out-of-range redirect and terminal do not throw"
       (is (true? (:overlay-stale? (m/run-view (conj ok redirect {:entry :terminal :status :step-failed :step 2}) []))))
       (is (= [] (:steps (m/run-view ok [])))))))
+
+(deftest draft-ops
+  (let [cmd {:command {:args ["make"]}}
+        d   (-> {:steps []}
+                (m/draft-add-step cmd)
+                (m/draft-add-step {:agent :a :prompt "p"})
+                (m/draft-add-step {:agent :b :prompt "q"}))]
+    (is (= [cmd {:agent :a :prompt "p"} {:agent :b :prompt "q"}] (:steps d)))
+    (testing "move uses final index"
+      (is (= [:a :b :command] (map #(or (:agent %) :command) (:steps (m/draft-move-step d 0 2)))))
+      (is (= [:b :command :a] (map #(or (:agent %) :command) (:steps (m/draft-move-step d 2 0)))))
+      (is (= [:b :command :a] (map #(or (:agent %) :command) (:steps (m/draft-move-step (m/draft-move-step d 2 0) 0 0))))))
+    (testing "concurrent"
+      (let [on (m/draft-set-concurrent d 1 true)]
+        (is (true? (get-in on [:steps 1 :concurrent])))
+        (is (not (contains? (get-in (m/draft-set-concurrent on 1 false) [:steps 1]) :concurrent)))))
+    (testing "redirect"
+      (let [d (assoc-in d [:steps 2 :redirect] {:agent :a :verdict "v" :max 2})
+            s (m/draft-set-redirect d 2 "b")]
+        (is (= {:agent :b :verdict "v" :max 2} (get-in s [:steps 2 :redirect])))
+        (is (= :a (get-in (m/draft-set-redirect d 2 :a) [:steps 2 :redirect :agent])))
+        (is (= {:agent :a} (get-in (m/draft-set-redirect (assoc-in d [:steps 2 :redirect] nil) 2 :a) [:steps 2 :redirect])))
+        (is (not (contains? (get-in (m/draft-set-redirect d 2 nil) [:steps 2]) :redirect)))
+        (is (not (contains? (get-in (m/draft-set-redirect d 2 "") [:steps 2]) :redirect)))
+        (is (not (contains? (get-in (m/draft-set-redirect d 2 "  ") [:steps 2]) :redirect)))
+        (is (= 5 (get-in (m/draft-set-redirect-max d 2 5) [:steps 2 :redirect :max])))
+        (is (= {:agent :a :verdict "v"} (get-in (m/draft-set-redirect-max d 2 nil) [:steps 2 :redirect])))))
+    (testing "step field"
+      (is (= "z" (get-in (m/draft-set-step-field d 1 :prompt "z") [:steps 1 :prompt])))
+      (is (not (contains? (get-in (m/draft-set-step-field d 1 :prompt nil) [:steps 1]) :prompt)))
+      (is (= {:args ["x"]} (get-in (m/draft-set-step-field d 0 :command {:args ["x"]}) [:steps 0 :command]))))
+    (testing "remove prunes dangling redirects only"
+      (let [d (-> d (assoc-in [:steps 2 :redirect] {:agent :a})
+                  (m/draft-add-step {:agent :c :redirect {:agent :b}}))
+            r (m/draft-remove-step d 1)]
+        (is (= 3 (count (:steps r))))
+        (is (not (contains? (get-in r [:steps 1]) :redirect)))
+        (is (= {:agent :b} (get-in r [:steps 2 :redirect])))
+        (is (= (:steps d) (:steps (m/draft-remove-step d 9))) "out of range is a no-op")))
+    (testing "save ops"
+      (is (= [] (m/draft-save-ops "p" d (:steps d))))
+      (is (= [{:op :assoc-in :path [:pipelines "p" :steps] :value (:steps d)}]
+             (m/draft-save-ops "p" d [])))
+      (is (= [{:op :assoc-in :path [:pipelines "p"] :value d}]
+             (m/draft-save-ops "p" d nil))))))
