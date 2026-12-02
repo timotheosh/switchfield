@@ -76,3 +76,16 @@
   (is (= [true "/w"] ((juxt :worktree? :worktree-path)
                       (m/run-view [(assoc header :worktree {:path "/w"})] steps))))
   (is (= [false nil] ((juxt :worktree? :worktree-path) (m/run-view [header] steps)))))
+
+(deftest problem-node-index
+  (let [spec  {:problem :invalid :root :pipelines :path [:development :steps 2 :agent]}
+        other {:problem :invalid :root :pipelines :path [:other :steps 0 :agent]}
+        root  {:problem :unknown-root-key :root :bogus}
+        cw    {:problem :concurrent-writes :step 1 :agent :x :writes ["a"] :pipeline :development}
+        cw2   {:problem :concurrent-writes :step 0 :pipeline :other}
+        hdr   {:problem :agent-missing :pipeline :development}
+        r     (m/problems->nodes [spec other root] [cw cw2 hdr] :development)]
+    (is (= [spec] (get r 2)))
+    (is (= [cw] (get r 1)))
+    (is (= [root hdr] (:header r)))
+    (is (nil? (get r 0)))))

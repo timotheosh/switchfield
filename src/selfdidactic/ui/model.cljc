@@ -80,3 +80,18 @@
              :let [j (last (filter #(= agent (:agent (nth steps %))) (range i)))]
              :when j]
          {:from i :to j})))
+
+(defn problems->nodes
+  "Group problems by the step they belong to: {:header [...] i [...]}.
+  Spec problems carry :path [pipeline :steps i ...]; pipeline-problems carry
+  :pipeline and :step. Problems of other pipelines are dropped; anything
+  unattributable (root-level, pipeline-level) goes under :header."
+  [problems pipeline-problems pipeline]
+  (let [spec (for [{:keys [path root] :as p} problems
+                   :let [[pn k i] path
+                         own? (and (= :pipelines root) (= pn pipeline))]
+                   :when (or own? (not= :pipelines root) (nil? pn))]
+               [(if (and own? (= :steps k) (integer? i)) i :header) p])
+        pipe (for [p pipeline-problems :when (= pipeline (:pipeline p))]
+               [(if (integer? (:step p)) (:step p) :header) p])]
+    (reduce (fn [acc [k p]] (update acc k (fnil conj []) p)) {} (concat spec pipe))))
