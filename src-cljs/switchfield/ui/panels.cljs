@@ -24,15 +24,9 @@
     :agents {:harness (or (first (keys (:harnesses merged))) :opencode) :model "provider/model"}
     :harnesses {:command (name nm)}
     :prompts {:path (str "prompts/" (name nm) ".md")}
-    :skills {:path (str "skills/" (name nm))}
-    :pipelines {:steps [{:command {:args ["echo" "hello"]}}]}))
+    :skills {:path (str "skills/" (name nm))}))
 
 (defonce selected (r/atom {}))
-
-(defn- select!
-  "Pipelines are selected in the app state (the canvas picker); other roots here."
-  [root nm]
-  (if (= :pipelines root) (swap! state/app assoc :pipeline nm) (swap! selected assoc root nm)))
 
 (defonce tick (r/atom 0)) ; bumped to remount uncontrolled inputs from the stored value
 
@@ -124,9 +118,9 @@
          [:input {:placeholder "name" :disabled off? :value @name* :on-change #(reset! name* (.. % -target -value))}]
          [:button {:disabled (or off? bad)
                    :on-click #(do (state/apply! [{:op :assoc-in :path [root nm] :value (default root nm merged)}])
-                                  (select! root nm)
+                                  (swap! selected assoc root nm)
                                   (reset! name* ""))}
-          (if (= :pipelines root) "New pipeline" "New")]
+          "New"]
          (when (and (not (str/blank? s)) (not ok?)) [:span.problem " letters, digits, _ and - only"])
          (when (and ok? bad) [:span.problem " already exists"])]))))
 

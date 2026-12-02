@@ -183,3 +183,17 @@
   (cond (nil? original) [{:op :assoc-in :path [:pipelines name] :value draft}]
         (= (:steps draft) original) []
         :else [{:op :assoc-in :path [:pipelines name :steps] :value (:steps draft)}]))
+
+(defn draft-name-problem
+  "nil when s can name a new pipeline's draft, else why not. own is the name the
+  draft is already saved under (its own file is not a clash)."
+  [s pipelines drafts own]
+  (let [k (keyword s)]
+    (cond (not (valid-item-name? s)) "letters, digits, _ and - only"
+          (contains? pipelines k) "a pipeline with this name exists"
+          (and (contains? drafts k) (not= own k)) "a draft with this name exists")))
+
+(defn draft-stale?
+  "True when an existing pipeline's merged steps differ from the draft's original."
+  [merged nm original]
+  (boolean (and original (not= original (get-in merged [:pipelines nm :steps])))))

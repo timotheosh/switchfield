@@ -179,3 +179,17 @@
              (m/draft-save-ops "p" d [])))
       (is (= [{:op :assoc-in :path [:pipelines "p"] :value d}]
              (m/draft-save-ops "p" d nil))))))
+
+(deftest draft-name-and-stale
+  (let [pipes {:dev {:steps []}} drafts {:wip {} :mine {}}]
+    (is (nil? (m/draft-name-problem "new-one" pipes drafts nil)))
+    (is (some? (m/draft-name-problem "a b" pipes drafts nil)))
+    (is (some? (m/draft-name-problem "" pipes drafts nil)))
+    (is (some? (m/draft-name-problem "dev" pipes drafts nil)) "an existing pipeline")
+    (is (some? (m/draft-name-problem "wip" pipes drafts nil)) "another draft")
+    (is (nil? (m/draft-name-problem "mine" pipes drafts :mine)) "its own saved draft"))
+  (let [merged {:pipelines {:p {:steps [{:agent :a}]}}}]
+    (is (false? (m/draft-stale? merged :p [{:agent :a}])))
+    (is (true? (m/draft-stale? merged :p [{:agent :b}])))
+    (is (true? (m/draft-stale? merged :gone [])) "deleted on disk")
+    (is (false? (m/draft-stale? merged :new nil)) "new pipelines are never stale")))

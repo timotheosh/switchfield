@@ -3,10 +3,12 @@
             [switchfield.ui.canvas :as canvas]
             [switchfield.ui.panels :as panels]
             [switchfield.ui.run :as run]
-            [switchfield.ui.state :as state]))
+            [switchfield.ui.state :as state]
+            [switchfield.ui.wizard :as wizard]))
 
 (defn- open-wizard! [draft]
-  (swap! state/app assoc :mode :wizard :draft draft))
+  (swap! state/app assoc :mode :wizard
+         :draft (assoc draft :step (if (:new? draft) 1 2) :dirty? false)))
 
 (defn- back-to-list! []
   (swap! state/app assoc :pipeline nil :mode nil :draft nil))
@@ -19,7 +21,8 @@
 
 (defn- resume! [{:keys [merged drafts]} nm]
   (let [{:keys [value original]} (get drafts nm)]
-    (open-wizard! {:name nm :new? (not (contains? (:pipelines merged) nm)) :value value :original original})))
+    (open-wizard! {:name nm :saved-name nm :new? (not (contains? (:pipelines merged) nm))
+                   :value value :original original :saved-at (get-in drafts [nm :saved-at])})))
 
 (defn- new! []
   (open-wizard! {:name nil :new? true :value {:steps []} :original nil}))
@@ -27,8 +30,8 @@
 (defn- draft-buttons [view nm off?]
   (let [d (get-in view [:drafts nm])]
     [:span
-     [:button {:disabled (or off? (:error d)) :on-click #(resume! view nm)} "Resume draft"]
-     [:button {:on-click #(discard! nm)} "Discard draft"]
+     [:button {:disabled (boolean (or off? (:error d))) :on-click #(resume! view nm)} "Resume draft"]
+     [:button {:disabled (boolean off?) :on-click #(discard! nm)} "Discard draft"]
      (when-let [e (:error d)] [:div.problem (str "Draft unreadable: " e)])]))
 
 (defn- layer-badge [{:keys [owners fragments]} nm]
@@ -45,7 +48,7 @@
         (for [nm names]
           ^{:key nm}
           [:li
-           [:button {:on-click #(swap! state/app assoc :pipeline nm :mode :view)} (name nm)]
+           [:button {:on-click #(do (wizard/flush!) (swap! state/app assoc :pipeline nm :mode :view))} (name nm)]
            " " [:span.badge (layer-badge view nm)]
            (when (contains? drafts nm) [:span.badge "draft"])])
         (for [nm drafts-only]
@@ -72,14 +75,13 @@
    [run/log-pane]])
 
 (defn tab
-  "The Pipelines tab: list, read-only view of the selected pipeline, or the wizard (Task 4)."
+  "The Pipelines tab: list, read-only view of the selected pipeline, or the wizard."
   [view]
   (let [{:keys [pipeline mode] run-rec :run} @state/app
         off? (= :running (:state (:lock view)))]
     (cond
       (= :wizard mode)
-      [:div [:div.muted "Pipeline wizard (Task 4)"]
-       [:button {:on-click back-to-list!} "Back to list"]]
+      [wizard/wizard view]
 
       (and pipeline (= :view mode) (contains? (get-in view [:merged :pipelines]) pipeline))
       [pipeline-view view run-rec pipeline off?]

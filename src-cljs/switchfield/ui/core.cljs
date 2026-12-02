@@ -5,7 +5,8 @@
             [switchfield.ui.pipelines :as pipelines]
             [switchfield.ui.raw :as raw]
             [switchfield.ui.run :as run]
-            [switchfield.ui.state :as state]))
+            [switchfield.ui.state :as state]
+            [switchfield.ui.wizard :as wizard]))
 
 (def tabs [[:pipelines "Pipelines"] [:agents "Agents"] [:harnesses "Harnesses"]
            [:prompts "Prompts"] [:skills "Skills"] [:raw "Raw EDN"]])
@@ -22,7 +23,7 @@
         [run/poller]
         [:div.row
          (for [[k label] tabs]
-           ^{:key k} [:button {:disabled (= k tab) :on-click #(swap! state/app assoc :tab k)} label])]
+           ^{:key k} [:button {:disabled (= k tab) :on-click #(do (wizard/flush!) (swap! state/app assoc :tab k))} label])]
         (case tab
           :pipelines
           [pipelines/tab view]

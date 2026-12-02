@@ -28,7 +28,8 @@
   [e]
   (let [{:keys [error branch]} (:body (ex-data e))]
     (if (= :branch-changed error)
-      (do (-> (load!)
+      (do (swap! app assoc :mode nil :draft nil) ; an in-progress draft stays on disk
+          (-> (load!)
               (.then #(swap! app assoc :error (str "The checked-out branch changed to " branch "; reloaded.")))
               (.catch #(swap! app assoc :error (message %))))
           nil)
