@@ -39,8 +39,8 @@
           :else (recur more (conj out a)))))
 
 (defn start-run!
-  "Launch a detached child running the pipeline; {:pid long} (:argv when :java
-  is overridden, which launches nothing)."
+  "Launch a detached child running the pipeline; {:pid long :argv [...]}.
+  :java replaces the java binary (tests pass a stub); it is still launched."
   [{:keys [root dir args pipeline restart? worktree? java]}]
   (let [argv (vec (concat
                    [(or java (-> (java.lang.ProcessHandle/current) .info .command (.orElse "java")))
@@ -58,6 +58,7 @@
     (let [p (-> (ProcessBuilder. ^java.util.List argv)
                 (.directory (io/file root))
                 (.redirectErrorStream true)
+                (.redirectInput (java.lang.ProcessBuilder$Redirect/from (io/file "/dev/null")))
                 (.redirectOutput (java.lang.ProcessBuilder$Redirect/appendTo log))
                 .start)]
       {:pid (.pid p) :argv argv})))
@@ -67,6 +68,6 @@
   [dir rel]
   (let [base (.getCanonicalFile (io/file dir "logs"))
         f    (.getCanonicalFile (let [r (io/file rel)] (if (.isAbsolute r) r (io/file base rel))))]
-    (if (loop [p f] (cond (nil? p) false (= p base) true :else (recur (.getParentFile p))))
+    (if (and (seq rel) (loop [p f] (cond (nil? p) false (= p base) true :else (recur (.getParentFile p)))))
       (slurp f)
       (throw (ex-info "log outside logs dir" {:kind :forbidden :path rel})))))

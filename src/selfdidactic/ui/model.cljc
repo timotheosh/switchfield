@@ -1,21 +1,33 @@
 (ns selfdidactic.ui.model
   "Pure view model over a run record and a pipeline's steps. Portable clj/cljs.")
 
+(declare steps->layout)
+
 (defn run-view
-  "Calculate what a run looks like from its record entries. A run with no
-  terminal entry is :running, or :interrupted when lock-state (optional) says
-  nothing holds the lock."
+  "Calculate what the latest generation of a run looks like: only entries from
+  the last :header on count (resume and restart append a new header to the
+  same record). Without a :terminal it is :running, or :interrupted when
+  lock-state (optional) says nothing holds the lock. A resumed header's
+  :skipped-stages (group indexes) show as :ok with no attempts."
   ([entries steps] (run-view entries steps :running))
   ([entries steps lock-state]
-   (let [header   (first (filter #(= :header (:entry %)) entries))
+   (let [at       (or (last (keep-indexed #(when (= :header (:entry %2)) %1) entries)) 0)
+         entries  (subvec (vec entries) at)
+         header   (first (filter #(= :header (:entry %)) entries))
          terminal (last (filter #(= :terminal (:entry %)) entries))
-         init     (vec (repeat (count steps)
-                               {:status :pending :attempts 0 :redirects 0 :violations []}))
+         kept     (set (mapcat (fn [g] (map :index (:members (nth (steps->layout steps) g nil))))
+                               (:skipped-stages header)))
+         init     (vec (map-indexed
+                        (fn [i _] {:status (if (kept i) :ok :pending) :attempts 0
+                                   :redirects 0 :violations []})
+                        steps))
          view     (reduce
-                   (fn [acc {:keys [entry step from violations log] :as e}]
+                   (fn [acc {:keys [entry step from violations log process] :as e}]
                      (case entry
                        :attempt (update acc step assoc
-                                        :status (if (seq violations) :violations :ok)
+                                        :status (cond (seq violations) :violations
+                                                      (not= :ok process) :failed
+                                                      :else :ok)
                                         :violations (vec violations) :log log
                                         :attempts (inc (:attempts (acc step))))
                        :redirect (update acc from assoc
@@ -26,15 +38,17 @@
          view     (if (and terminal (not= :success (:status terminal)) failed
                            (not= :violations (:status (get view failed))))
                     (assoc-in view [failed :status] :failed)
-                    view)]
+                    view)
+         wt       (:worktree header)]
      (cond-> {:steps view
               :state (cond (= :success (:status terminal)) :success
                            terminal :failed
                            (= :running lock-state) :running
                            :else :interrupted)
-              :resumed? (boolean (:resumed? header))}
-       terminal (assoc :exit-status (:status terminal))
-       (:worktree terminal) (assoc :worktree (:worktree terminal))))))
+              :resumed? (boolean (:resumed? header))
+              :worktree? (boolean wt)
+              :worktree-path (:path wt)}
+       terminal (assoc :exit-status (:status terminal))))))
 
 (defn unfinished?
   "True when the latest record neither succeeded nor is still being run.

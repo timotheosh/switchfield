@@ -38,7 +38,7 @@
     (spit (io/file d "secret") "no")
     (is (= "hello" (runs/read-log d "r/step-0.log")))
     (is (= "hello" (runs/read-log d (str d "/logs/r/step-0.log"))))
-    (doseq [bad ["../../x" "../secret" (str d "/secret")]]
+    (doseq [bad ["" "../../x" "../secret" (str d "/secret")]]
       (is (= :forbidden (:kind (try (runs/read-log d bad) (catch Exception e (ex-data e)))))))))
 
 (deftest start-run-builds-argv

@@ -30,8 +30,8 @@
       (is (= :redirected (:status (nth (:steps (m/run-view [(attempt 2 1) redirect] steps)) 2))))
       (let [f (m/run-view [(attempt 0 1) {:entry :terminal :status :step-failed :step 0}] steps)]
         (is (= :failed (:status (first (:steps f))))))
-      (let [s (m/run-view [{:entry :terminal :status :success :step nil :worktree "/w"}] steps)]
-        (is (= [:success "/w"] ((juxt :state :worktree) s))))
+      (let [s (m/run-view [header {:entry :terminal :status :success :step nil}] steps)]
+        (is (= :success (:state s))))
       (is (= :running (:state (m/run-view [header] steps))))
       (is (= :interrupted (:state (m/run-view [header] steps :stale)))))))
 
@@ -51,3 +51,28 @@
             {:group 2 :members [{:index 3 :step {:agent :d}}] :concurrent? false}]
            (m/steps->layout s))))
   (is (= [{:from 2 :to 1} {:from 3 :to 1}] (m/redirect-edges steps))))
+
+(deftest latest-generation-only
+  (let [t1 {:entry :terminal :status :violations :step 0}
+        restarted [header (attempt 0 1 {:violations [{:kind :x}]}) t1
+                   {:entry :header :pipeline :development :restarted? true :generation 2}
+                   (attempt 0 1)]
+        v (m/run-view restarted steps)]
+    (is (= :running (:state v)))
+    (is (= [:ok :pending] (map :status (take 2 (:steps v)))))
+    (is (empty? (:violations (first (:steps v)))))
+    (is (not (:resumed? v))))
+  (let [resumed [header (attempt 0 1) (attempt 1 1 {:process :crashed})
+                 {:entry :terminal :status :step-failed :step 1}
+                 {:entry :header :pipeline :development :resumed? true :skipped-stages [0]}]
+        v (m/run-view resumed steps)]
+    (is (= :running (:state v)))
+    (is (= [:ok :pending] (map :status (take 2 (:steps v)))))
+    (is (= [0 0] (map :attempts (take 2 (:steps v)))))
+    (is (:resumed? v))))
+
+(deftest mid-run-failed-attempt-and-mode
+  (is (= :failed (:status (first (:steps (m/run-view [header (attempt 0 1 {:process :crashed})] steps))))))
+  (is (= [true "/w"] ((juxt :worktree? :worktree-path)
+                      (m/run-view [(assoc header :worktree {:path "/w"})] steps))))
+  (is (= [false nil] ((juxt :worktree? :worktree-path) (m/run-view [header] steps)))))
