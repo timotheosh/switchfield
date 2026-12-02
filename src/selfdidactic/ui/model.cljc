@@ -201,3 +201,12 @@
   (boolean (if original
              (not= original (get-in merged [:pipelines nm :steps]))
              (contains? (:pipelines merged) nm))))
+
+(defn draft-autosave-name?
+  "May a new pipeline's draft be written under name s? Only a valid name that
+  clashes with nothing, or the name this draft already wrote (written) - so a
+  pipeline created after the draft was written does not stop its autosave."
+  [s pipelines drafts written]
+  (boolean (and (valid-item-name? s)
+                (or (= (keyword s) written)
+                    (nil? (draft-name-problem s pipelines drafts written))))))

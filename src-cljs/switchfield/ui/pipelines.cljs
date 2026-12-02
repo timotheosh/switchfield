@@ -52,14 +52,14 @@
           [:li (str (name nm) " (new, draft) ") [draft-buttons view nm off?]])])
      [:button {:disabled off? :on-click new!} "New pipeline"]]))
 
-(defn- pipeline-view [{:keys [merged owners fragments problems pipeline-problems drafts] :as view} run-rec p off?]
+(defn- pipeline-view [{:keys [merged owners fragments problems pipeline-problems drafts] :as view} run-rec p off? busy?]
   [:div
    [:div.row
     [:button {:on-click back-to-list!} "Back to list"] " "
     [:b (name p)] " " [:span.badge (layer-badge view p)] " "
     (if (contains? drafts p)
-      [draft-buttons view p off?]
-      [:button {:disabled off?
+      [draft-buttons view p busy?]
+      [:button {:disabled busy?
                 :on-click #(let [v (get-in merged [:pipelines p])]
                              (wizard/open! {:name p :new? false :value v :original (:steps v)}))}
        "Edit pipeline"])]
@@ -74,12 +74,14 @@
   "The Pipelines tab: list, read-only view of the selected pipeline, or the wizard."
   [view]
   (let [{:keys [pipeline mode] run-rec :run} @state/app
-        off? (= :running (:state (:lock view)))]
+        off? (= :running (:state (:lock view)))
+        ;; while the list reloads after leaving the wizard its :drafts may be stale
+        busy? (boolean (or off? (:loading? @state/app)))]
     (cond
       (= :wizard mode)
       [wizard/wizard view]
 
       (and pipeline (= :view mode) (contains? (get-in view [:merged :pipelines]) pipeline))
-      [pipeline-view view run-rec pipeline off?]
+      [pipeline-view view run-rec pipeline off? busy?]
 
-      :else [listing view off?])))
+      :else [listing view busy?])))

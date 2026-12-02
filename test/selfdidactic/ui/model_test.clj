@@ -194,3 +194,12 @@
     (is (true? (m/draft-stale? merged :gone [])) "deleted on disk")
     (is (false? (m/draft-stale? merged :new nil)) "new pipeline, no pipeline of that name")
     (is (true? (m/draft-stale? merged :p nil)) "stale when a pipeline of that name now exists")))
+
+(deftest draft-autosave-name
+  (let [pipes {:demo {:steps []}} drafts {:wip {}}]
+    (is (true? (m/draft-autosave-name? "fresh" pipes drafts nil)))
+    (is (false? (m/draft-autosave-name? "demo" pipes drafts nil)) "never start a draft under an existing pipeline's name")
+    (is (false? (m/draft-autosave-name? "wip" pipes drafts nil)) "nor another draft's")
+    (is (false? (m/draft-autosave-name? "a/b" pipes drafts nil)))
+    (is (true? (m/draft-autosave-name? "demo" pipes drafts :demo)) "keeps writing once written, if a pipeline appears later")
+    (is (false? (m/draft-autosave-name? "a/b" pipes drafts (keyword "a/b"))))))

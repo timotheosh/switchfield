@@ -28,13 +28,13 @@
                             (some-> @current deref :written)))
 
 (defn- savable?
-  "A new draft is written once its name is valid and not another draft's file."
+  "A new draft is written only under a name that clashes with nothing, or the
+  name it already wrote."
   [d]
   (and d (or (not (:new? d))
-             (let [s (name-str d) k (keyword s)]
-               (and (model/valid-item-name? s)
-                    (or (not (contains? (get-in @state/app [:view :drafts]) k))
-                        (= k (some-> @current deref :written))))))))
+             (let [{:keys [view]} @state/app]
+               (model/draft-autosave-name? (name-str d) (get-in view [:merged :pipelines]) (:drafts view)
+                                           (some-> @current deref :written))))))
 
 (defn- write! [{:keys [sess value original] nm :name}]
   (when-not (:closing? @sess)
@@ -48,7 +48,9 @@
                               #(when % (if error
                                          (assoc % :save-error (pr-str error) :dirty? true)
                                          (assoc % :saved-at saved-at :save-error nil)))))
-                     (when (and saved-at old (not= old nm))
+                     ;; a left session's rename never deletes a file the open session owns
+                     (when (and saved-at old (not= old nm)
+                                (not (and (not (live?)) (= old (some-> @current deref :written)))))
                        (state/post! "/api/draft/discard" {:name old})))))
           (.catch (fn [e]
                     (when (live?)
@@ -93,42 +95,52 @@
 (defn- to-list! []
   (let [p (flush!)]
     (reset! current nil)
-    (swap! state/app assoc :mode nil :pipeline nil :draft nil)
-    (-> p (.then state/load!) (.catch state/fail!))))
+    ;; :loading? holds the list's draft buttons until :drafts is fresh
+    (swap! state/app assoc :mode nil :pipeline nil :draft nil :loading? true)
+    (-> p (.then state/load!) (.catch state/fail!) (.finally #(swap! state/app dissoc :loading?)))))
 
-(defn- closing! [on?] (some-> @current (swap! assoc :closing? on?)))
+(defn- closing! [s on?] (some-> s (swap! assoc :closing? on?)))
 
-(defn- close!
-  "With writes stopped and the queued ones settled, delete the file this draft
-  owns (a new pipeline's last written name, an existing one's name), leave
-  with mode/pipeline and reload."
-  [mode pipeline]
-  (let [s @current d (:draft @state/app)]
-    (js/clearTimeout @timer)
-    (closing! true)
-    (-> @chain
-        (.then #(let [n (if (:new? d) (some-> s deref :written) (:name d))]
+(defn- leave!
+  "With session s's writes stopped and the queued ones settled, delete the
+  file draft d owns (a new pipeline's last written name, an existing one's
+  name), leave with mode/pipeline if s is still open, and reload."
+  [s d mode pipeline]
+  (-> @chain
+      (.then #(let [n (if (:new? d) (some-> s deref :written) (:name d))]
+                (when (identical? s @current)
                   (reset! current nil)
-                  (swap! state/app assoc :mode mode :pipeline pipeline :draft nil)
-                  (when n (state/post! "/api/draft/discard" {:name n}))))
-        (.then state/load!)
-        (.catch state/fail!))))
+                  (swap! state/app assoc :mode mode :pipeline pipeline :draft nil))
+                (when n (state/post! "/api/draft/discard" {:name n}))))
+      (.then state/load!)
+      (.catch state/fail!)))
+
+(defn- start-closing!
+  "Stop writes and lock the wizard's buttons; nil when already closing."
+  []
+  (let [s @current]
+    (when (and s (not (:closing? @s)))
+      (js/clearTimeout @timer)
+      (closing! s true)
+      (swap! state/app assoc-in [:draft :saving?] true)
+      s)))
 
 (defn- cancel! []
-  (when (js/confirm "Cancel and discard this draft?") (close! nil nil)))
+  (when (js/confirm "Cancel and discard this draft?")
+    (when-let [s (start-closing!)] (leave! s (:draft @state/app) nil nil))))
 
 (defn- save! [{:keys [value original] :as d}]
-  (let [nm (draft-kw d) ops (model/draft-save-ops nm value original)]
-    (js/clearTimeout @timer)
-    (closing! true)
-    (swap! state/app assoc-in [:draft :saving?] true)
-    (-> @chain
-        (.then #(if (seq ops) (state/apply! ops) {}))
-        (.then (fn [r]
-                 (if (or (nil? r) (:error r))
-                   (do (closing! false)
-                       (swap! state/app update :draft #(when % (assoc % :saving? false))))
-                   (close! :view nm)))))))
+  (when-let [s (start-closing!)]
+    (let [nm (draft-kw d) ops (model/draft-save-ops nm value original)]
+      (-> @chain
+          (.then #(if (seq ops) (state/apply! ops) {}))
+          (.then (fn [r]
+                   (if (or (nil? r) (:error r))
+                     ;; writes skipped while saving: mark dirty so the next flush catches up
+                     (do (closing! s false)
+                         (swap! state/app update :draft #(when % (assoc % :saving? false :dirty? true)))
+                         (reset! timer (js/setTimeout flush! idle-ms)))
+                     (leave! s d :view nm))))))))
 
 ;; ---- steps ----
 
@@ -290,7 +302,7 @@
         next-ok? (or (not= 1 step) (nil? (name-problem @state/app d)))]
     [:div
      [:div.row
-      [:button {:on-click to-list!} "Back to list"] " "
+      [:button {:disabled (boolean (:saving? d)) :on-click to-list!} "Back to list"] " "
       [:b (if (str/blank? nm) "New pipeline" nm)] " " [status d]]
      [:div.row
       (for [s (range first-step 5)]
@@ -305,7 +317,7 @@
        [:div.row
         [:button {:disabled (= step first-step) :on-click #(go! (dec step))} "Back"] " "
         [:button {:disabled (not next-ok?) :on-click #(go! (inc step))} "Next"] " "
-        [:button {:disabled off? :on-click cancel!} "Cancel"]])]))
+        [:button {:disabled (boolean (or off? (:saving? d))) :on-click cancel!} "Cancel"]])]))
 
 (defn wizard
   "Flushes the autosave when the page is hidden and on unmount."
