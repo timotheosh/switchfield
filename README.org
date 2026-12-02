@@ -478,8 +478,8 @@ branch is refused with 409; the page then reloads and says so.
   when the pipeline changed on disk since the draft started (Save overwrites
   it). Nothing touches the fragments until *Save*; *Cancel* deletes the draft
   after a confirmation.
-- The draft is kept in =<branch dir>/logs/drafts/<name>.edn= (gitignored, and
-  like the rest of =logs/= never snapshotted, watched or rolled back). It is
+- The draft is kept in =<branch dir>/logs/drafts/<name>.edn= (kept out of git by a
+  =.gitignore= the UI creates inside =logs/drafts/=, and like the rest of =logs/= never snapshotted, watched or rolled back). It is
   written about 3 s after the last change, and at once when you switch tabs,
   leave the wizard, enter the review step or hide the page; a new pipeline's
   draft is written once it has a valid name. Leaving the wizard any other way

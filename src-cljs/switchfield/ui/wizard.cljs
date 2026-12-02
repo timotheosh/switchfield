@@ -110,10 +110,11 @@
       (.then #(let [n (if (:new? d) (some-> s deref :written) (:name d))]
                 (when (identical? s @current)
                   (reset! current nil)
-                  (swap! state/app assoc :mode mode :pipeline pipeline :draft nil))
+                  (swap! state/app assoc :mode mode :pipeline pipeline :draft nil :loading? true))
                 (when n (state/post! "/api/draft/discard" {:name n}))))
       (.then state/load!)
-      (.catch state/fail!)))
+      (.catch state/fail!)
+      (.finally #(swap! state/app dissoc :loading?))))
 
 (defn- start-closing!
   "Stop writes and lock the wizard's buttons; nil when already closing."

@@ -15,7 +15,8 @@
   (.then (js/fetch path) read-edn))
 
 (defn post! [path body]
-  (.then (js/fetch path #js {:method  "POST"
-                             :headers #js {"Content-Type" "application/edn"}
-                             :body    (pr-str body)})
-         read-edn))
+  (let [opts #js {:method  "POST"
+                  :headers #js {"Content-Type" "application/edn"}
+                  :body    (pr-str body)}]
+    (when (= path "/api/draft") (set! (.-keepalive opts) true)) ; lets the page-hide flush outlive unload
+    (.then (js/fetch path opts) read-edn)))
