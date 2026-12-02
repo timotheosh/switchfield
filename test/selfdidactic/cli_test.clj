@@ -24,7 +24,9 @@
        "      --[no-]worktree    run in a new git worktree (the default), or in place\n"
        "      --restart          DESTRUCTIVE: discard the unfinished run's progress and the uncommitted work in its working tree, and start over from the first step (history is kept)\n"
        "      --allow-dirty      start although the checkout has uncommitted changes\n"
-       "      --headless         no progress line on the terminal (log output is unchanged)\n"))
+       "      --headless         no progress line on the terminal (log output is unchanged)\n"
+       "      --ui               serve the web UI on 127.0.0.1 and block\n"
+       "      --ui-port PORT     with --ui: the port to listen on (default 7777)\n"))
 
 (def expected-version "switchfield 0.1.0-SNAPSHOT\n")
 
@@ -374,3 +376,10 @@
         (is (= 4 (:exit-code r)))
         (is (str/includes? (:stderr r) "nothing there was rolled back"))
         (is (str/includes? (:stderr r) "notes.txt"))))))
+
+(deftest ui-flag
+  (let [c (sut/parse-command ["--ui" "--ui-port" "9000"])]
+    (is (= :ui (:kind (sut/resolve-command c {}))))
+    (is (= 9000 (:port (sut/resolve-command c {})))))
+  (is (= 7777 (:port (sut/resolve-command (sut/parse-command ["--ui"]) {}))))
+  (is (= :usage-error (:kind (sut/parse-command ["--ui" "--ui-port" "abc"])))))
