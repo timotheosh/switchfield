@@ -63,7 +63,7 @@
                 :on-drag-end #(reset! dragging nil)
                 :on-drag-over #(.preventDefault %)
                 :on-drop #(do (.preventDefault %) (when-not off? (move! p @dragging i)) (reset! dragging nil))}
-     [:div.title [:b (str "#" i " ")] (step-label step) " " [:span.muted (pr-str prompt)]
+     [:div.title [:b (str "#" i " ")] (step-label step) " " (when prompt [:span.muted (pr-str prompt)])
       (when back [:span.back (str " ↩ back to #" back)])]
      (for [[k pr] (map-indexed vector problems)]
        ^{:key k} [:div.problem (pr-str (dissoc pr :root))])
