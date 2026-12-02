@@ -1,5 +1,6 @@
 (ns selfdidactic.ui.runs-test
   (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [selfdidactic.runner :as runner]
             [selfdidactic.ui.runs :as runs]))
@@ -46,15 +47,28 @@
         stub (io/file d "stub.sh")
         _ (spit stub "#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done > args.txt\n")
         _ (.setExecutable stub true)
-        {:keys [pid argv]} (runs/start-run! {:root root :dir d :java (str stub)
-                                             :args ["--ui" "--ui-port" "8080" "--config" "c.edn"]
-                                             :pipeline :dev :restart? true :worktree? false})]
+        cwd (System/getProperty "user.dir")
+        {:keys [pid argv process log]} (runs/start-run! {:root root :dir d :java (str stub)
+                                                         :args ["--ui" "--ui-port" "8080" "--config" "c.edn"]
+                                                         :pipeline :dev :restart? true :worktree? false})]
     (is (pos? pid))
-    (is (= [(str stub) "-cp"] (take 2 argv)))
+    (is (= ["sh" "-c" "trap '' INT HUP; exec \"$@\"" "sh" (str stub) "-cp"] (take 6 argv)))
     (is (= ["--add-opens=java.base/java.nio=ALL-UNNAMED" "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
-            "clojure.main" "-m" "selfdidactic.switchfield" "--config" "c.edn" "--pipeline" "dev" "--restart"
-            "--no-worktree" "--headless"]
-           (drop 3 argv)))
-    (testing "child runs in root"
+            "clojure.main" "-m" "selfdidactic.switchfield" "--config" (str (io/file cwd "c.edn"))
+            "--pipeline" "dev" "--restart" "--no-worktree" "--headless"]
+           (drop 7 argv)))
+    (is (instance? Process process))
+    (is (= (str (io/file d "logs" "ui-run.log")) log))
+    (testing "child runs in root, with the stub (not sh) as the program"
       (loop [n 0] (when (and (< n 50) (not (.exists (io/file root "args.txt")))) (Thread/sleep 100) (recur (inc n))))
-      (is (.exists (io/file root "args.txt"))))))
+      (Thread/sleep 200)
+      (is (= "-cp" (first (str/split-lines (slurp (io/file root "args.txt")))))))
+    (is (.exists (io/file d "logs" "ui-run.log")))))
+
+(deftest child-args-allowlist
+  (is (= ["--config" "/abs/c.edn" "--spec" "/srv/s.md" "--spec" "/srv/t.md" "--allow-dirty"
+          "--config" "/srv/rel/c.toml"]
+         (runs/child-args ["--ui" "--ui-port" "8080" "--ui-port=9" "-c" "/abs/c.edn" "--spec=s.md"
+                           "-s" "t.md" "--allow-dirty" "--headless" "--restart" "--force-unlock"
+                           "--pipeline" "x" "--validate" "--config=rel/c.toml"]
+                          "/srv"))))

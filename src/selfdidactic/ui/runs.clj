@@ -31,29 +31,49 @@
      :entries (vec (keep #(try (edn/read-string %) (catch Exception _ nil))
                          (str/split-lines (slurp f))))}))
 
-(defn- strip-ui [args]
-  (loop [[a & more :as args] args out []]
-    (cond (empty? args) out
-          (= a "--ui-port") (recur (rest more) out)
-          (= a "--ui") (recur more out)
-          :else (recur more (conj out a)))))
+(def ^:private forwarded
+  "Flags the UI server passes on to a child run: {flag [canonical takes-value? path?]}."
+  {"--config" ["--config" true] "-c" ["--config" true]
+   "--spec" ["--spec" true] "-s" ["--spec" true]
+   "--allow-dirty" ["--allow-dirty" false]})
+
+(defn child-args
+  "The server's own args a child run gets: --config, --spec (as --opt v or
+  --opt=v; relative paths made absolute against cwd, since the child runs in
+  the git root) and --allow-dirty. Everything else is dropped."
+  [args cwd]
+  (let [abs #(let [f (io/file %)] (str (if (.isAbsolute f) f (io/file cwd %))))]
+    (loop [[a & more] args out []]
+      (if-not a
+        out
+        (let [[flag v] (str/split a #"=" 2)
+              [canon value?] (forwarded flag)]
+          (cond (not canon) (recur more out)
+                (not value?) (recur more (if v out (conj out canon)))
+                v (recur more (conj out canon (abs v)))
+                (seq more) (recur (rest more) (conj out canon (abs (first more))))
+                :else (recur more out)))))))
 
 (defn start-run!
-  "Launch a detached child running the pipeline; {:pid long :argv [...]}.
-  :java replaces the java binary (tests pass a stub); it is still launched."
+  "Launch a detached child running the pipeline; {:pid long :argv [...] :process
+  Process :log path}. The child ignores SIGINT/SIGHUP (sh traps them, java keeps
+  them ignored), so stopping the server from its terminal leaves it running.
+  Its output goes to <dir>/logs/ui-run.log. :java replaces the java binary
+  (tests pass a stub); it is still launched."
   [{:keys [root dir args pipeline restart? worktree? java]}]
   (let [argv (vec (concat
-                   [(or java (-> (java.lang.ProcessHandle/current) .info .command (.orElse "java")))
+                   ["sh" "-c" "trap '' INT HUP; exec \"$@\"" "sh"
+                    (or java (-> (java.lang.ProcessHandle/current) .info .command (.orElse "java")))
                     "-cp" (System/getProperty "java.class.path")
                     "--add-opens=java.base/java.nio=ALL-UNNAMED"
                     "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
                     "clojure.main" "-m" "selfdidactic.switchfield"]
-                   (strip-ui args)
+                   (child-args args (System/getProperty "user.dir"))
                    ["--pipeline" (name pipeline)]
                    (when restart? ["--restart"])
                    (case worktree? true ["--worktree"] false ["--no-worktree"] nil)
                    ["--headless"]))
-        log  (io/file dir "ui-run.log")]
+        log  (io/file dir "logs" "ui-run.log")]
     (io/make-parents log)
     (let [p (-> (ProcessBuilder. ^java.util.List argv)
                 (.directory (io/file root))
@@ -61,7 +81,7 @@
                 (.redirectInput (java.lang.ProcessBuilder$Redirect/from (io/file "/dev/null")))
                 (.redirectOutput (java.lang.ProcessBuilder$Redirect/appendTo log))
                 .start)]
-      {:pid (.pid p) :argv argv})))
+      {:pid (.pid p) :argv argv :process p :log (str log)})))
 
 (defn read-log
   "Contents of a step log; throws {:kind :forbidden} outside <dir>/logs."

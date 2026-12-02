@@ -3,6 +3,7 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [selfdidactic.git :as git]
             [selfdidactic.pipeline :as pipeline]
             [selfdidactic.ui.model :as model]
             [selfdidactic.ui.runs :as runs]
@@ -22,42 +23,74 @@
   [record]
   (boolean (:worktree (last (filter #(= :header (:entry %)) (:entries record))))))
 
+(def ^:private op-kinds #{:assoc-in :dissoc-in :move})
+
+(defn- bad-request
+  "An {:error} for a malformed request, or nil."
+  [method path query body]
+  (cond
+    (and (= "POST" method) (not (map? body))) :body-not-a-map
+    (and (= "GET /api/log" (str method " " path)) (nil? query)) :missing-path
+    (not= "POST" method) nil
+    (and (= "/api/apply" path)
+         (not (and (sequential? (:ops body)) (every? #(and (map? %) (op-kinds (:op %))) (:ops body)))))
+    :bad-ops
+    (and (= "/api/override" path) (not (#{:create :remove} (:op body)))) :bad-op
+    (and (= "/api/run" path) (not (keyword? (:pipeline body)))) :missing-pipeline))
+
+(defn- child-status
+  "{:exit n :log path} when the last child started here has exited non-zero, else nil."
+  [{:keys [^Process process log]}]
+  (when (and process (not (.isAlive process)) (not (zero? (.exitValue process))))
+    {:exit (.exitValue process) :log log}))
+
 (defn- route
-  "{:status :body} for a request. ctx: :root :branch :dir :cli-args."
-  [{:keys [root branch dir cli-args]} method path query body]
-  (case [method path]
-    ["GET" "/api/timetable"]
-    (if-not branch
-      (reply 200 {:error :detached-head})
-      (reply 200 (assoc (svc/view root branch) :branch branch :root root :lock (runs/lock-state dir))))
+  "{:status :body} for a request. The branch is read from git on every request.
+  ctx: :root :cli-args :child (atom) :java."
+  [{:keys [root cli-args child java]} method path query body]
+  (let [branch (git/branch root)
+        dir    (when branch (pipeline/timetable-dir root branch))
+        bad    (bad-request method path query body)]
+    (cond
+      (not branch) (reply 409 {:error :detached-head})
+      bad (reply 400 {:error bad})
+      (and (= "POST" method) (not= branch (:branch body)))
+      (reply 409 {:error :branch-changed :branch branch})
+      :else
+      (case [method path]
+        ["GET" "/api/timetable"]
+        (reply 200 (assoc (svc/view root branch) :branch branch :root root :lock (runs/lock-state dir)))
 
-    ["POST" "/api/apply"] (reply 200 (svc/apply-ops! root branch (:ops body)))
-    ["POST" "/api/save"] (reply 200 (svc/save-text! root branch (:file body) (:text body)))
-    ["POST" "/api/override"]
-    (reply 200 ((case (:op body) :create svc/create-override! :remove svc/remove-override!)
-                root branch (:item body)))
+        ["POST" "/api/apply"] (reply 200 (svc/apply-ops! root branch (:ops body)))
+        ["POST" "/api/save"] (reply 200 (svc/save-text! root branch (:file body) (:text body)))
+        ["POST" "/api/override"]
+        (reply 200 ((case (:op body) :create svc/create-override! :remove svc/remove-override!)
+                    root branch (:item body)))
 
-    ["GET" "/api/run"]
-    (let [[lock record unfinished?] (run-state dir)]
-      (reply 200 {:entries (or (:entries record) []) :lock lock :unfinished? unfinished?
-                  :file (:file record)}))
+        ["GET" "/api/run"]
+        (let [[lock record unfinished?] (run-state dir)]
+          (reply 200 (cond-> {:entries (or (:entries record) []) :lock lock :unfinished? unfinished?
+                              :file (:file record)}
+                       (child-status @child) (assoc :child (child-status @child)))))
 
-    ["POST" "/api/run"]
-    (let [[lock record unfinished?] (run-state dir)]
-      (if (= :running (:state lock))
-        (reply 409 {:error :run-in-progress})
-        (reply 200 (runs/start-run!
-                    {:root root :dir dir :args cli-args :pipeline (:pipeline body)
-                     :restart? (:restart? body)
-                     :worktree? (when unfinished? (saved-worktree record))}))))
+        ["POST" "/api/run"]
+        (let [[lock record unfinished?] (run-state dir)]
+          (if (= :running (:state lock))
+            (reply 409 {:error :run-in-progress})
+            (let [r (runs/start-run!
+                     {:root root :dir dir :args cli-args :pipeline (:pipeline body) :java java
+                      :restart? (:restart? body)
+                      :worktree? (when unfinished? (saved-worktree record))})]
+              (reset! child r)
+              (reply 200 (dissoc r :process)))))
 
-    ["GET" "/api/log"]
-    (try (reply 200 {:text (runs/read-log dir query)})
-         (catch clojure.lang.ExceptionInfo e
-           (if (= :forbidden (:kind (ex-data e))) (reply 403 {:error :forbidden}) (throw e)))
-         (catch java.io.FileNotFoundException _ (reply 404 {:error :not-found})))
+        ["GET" "/api/log"]
+        (try (reply 200 {:text (runs/read-log dir query)})
+             (catch clojure.lang.ExceptionInfo e
+               (if (= :forbidden (:kind (ex-data e))) (reply 403 {:error :forbidden}) (throw e)))
+             (catch java.io.FileNotFoundException _ (reply 404 {:error :not-found})))
 
-    (reply 404 {:error :not-found})))
+        (reply 404 {:error :not-found})))))
 
 (defn- static
   "Classpath resource for GET / and /js/*, else nil."
@@ -109,12 +142,12 @@
         (send-edn! ex (reply 404 {:error :not-found}))))))
 
 (defn start!
-  "Serve on 127.0.0.1:port (0 = any free port); {:stop fn :port n}."
-  [{:keys [root branch cli-args port]}]
+  "Serve on 127.0.0.1:port (0 = any free port); {:stop fn :port n}.
+  :java replaces the java binary of child runs (tests)."
+  [{:keys [root cli-args port java]}]
   (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" (int port)) 0)
         actual (.getPort (.getAddress server))
-        ctx    {:root root :branch branch :cli-args cli-args
-                :dir (when branch (pipeline/timetable-dir root branch))}]
+        ctx    {:root root :cli-args cli-args :child (atom nil) :java java}]
     (.createContext server "/"
                     (reify HttpHandler
                       (handle [_ ex]

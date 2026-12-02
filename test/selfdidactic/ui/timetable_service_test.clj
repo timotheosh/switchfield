@@ -59,6 +59,21 @@
                             [:agents :reviewer :model])))
       (is (.exists (io/file root ".switchfield/skills.edn"))))))
 
+(deftest apply-ops-into-a-branch-replaced-vector-writes-the-branch
+  (let [root (project)
+        repo (io/file root ".switchfield/p.edn")
+        bfile (io/file root ".switchfield/feat%2Fx/p.edn")]
+    (spit repo (pr-str {:pipelines {:dev {:steps [{:agent :a} {:agent :b :redirect {:agent :a}}]}}}))
+    (.mkdirs (.getParentFile bfile))
+    (spit bfile (pr-str {:pipelines {:dev {:steps [{:agent :a} {:agent :c}]}}}))
+    (let [before (slurp repo)
+          v (svc/apply-ops! root "feat/x"
+                            [{:op :assoc-in :path [:pipelines :dev :steps 1 :redirect] :value {:agent :a}}])]
+      (is (= before (slurp repo)))
+      (is (= {:agent :c :redirect {:agent :a}}
+             (get-in (edn/read-string (slurp bfile)) [:pipelines :dev :steps 1])))
+      (is (= {:agent :a} (get-in v [:merged :pipelines :dev :steps 1 :redirect]))))))
+
 (deftest apply-ops-unsupported-writes-nothing
   (let [root (project)
         f (io/file root ".switchfield/example-agents.edn")

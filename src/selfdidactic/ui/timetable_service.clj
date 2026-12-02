@@ -87,10 +87,21 @@
         (io/make-parents (io/file root (:file f)))
         (spit (io/file root (:file f)) (:text f))))))
 
-(defn- apply-op-to [frags {:keys [path] :as op}]
+(defn- apply-op-to
+  "The op goes to the last fragment defining its path. A merged vector (or
+  scalar) is replaced whole by one fragment, so a path into one is cut there
+  first: the fragment that wins that value gets the edit."
+  [frags {:keys [path] :as op}]
   (let [frags (mapv parse frags)
+        merged (apply timetable/merge-timetables (keep :data frags))
+        cut (first (for [n (range 1 (inc (count path)))
+                         :let [p (subvec (vec path) 0 n)]
+                         :when (not (map? (get-in merged p)))]
+                     p))
+        last-defining (fn [p] (:file (last (filter #(defines? % p) frags))))
         item (vec (take 2 path))
-        file (or (:file (last (filter #(defines? % path) frags)))
+        file (or (some-> cut last-defining)
+                 (last-defining path)
                  (peek (:defined-in (get (owners frags) item)))
                  (str ".switchfield/" (name (first path)) ".edn"))
         frag (or (first (filter #(= file (:file %)) frags))

@@ -382,4 +382,18 @@
     (is (= :ui (:kind (sut/resolve-command c {}))))
     (is (= 9000 (:port (sut/resolve-command c {})))))
   (is (= 7777 (:port (sut/resolve-command (sut/parse-command ["--ui"]) {}))))
-  (is (= :usage-error (:kind (sut/parse-command ["--ui" "--ui-port" "abc"])))))
+  (is (= :usage-error (:kind (sut/parse-command ["--ui" "--ui-port" "abc"]))))
+  (doseq [p ["0" "65536" "-1"]]
+    (is (= :usage-error (:kind (sut/parse-command ["--ui" (str "--ui-port=" p)])))))
+  (is (= 65535 (:ui-port (sut/parse-command ["--ui" "--ui-port" "65535"]))))
+  (is (= :ui (:kind (sut/resolve-command
+                     (sut/parse-command ["--ui" "-c" "x.toml" "--spec=s.md" "--allow-dirty" "--headless"]) {})))))
+
+(deftest ui-rejects-run-flags
+  (doseq [flags [["--restart"] ["--force-unlock"] ["--validate"] ["--generate-agents"]
+                 ["--existing" "skip"] ["--pipeline" "dev"] ["--pipeline=dev"] ["--worktree"] ["--no-worktree"]]]
+    (let [c (sut/parse-command (into ["--ui"] flags))]
+      (is (= :usage-error (:kind c)) (pr-str flags))
+      (is (str/includes? (first (:errors c)) (str "--ui cannot be combined with " (first (str/split (first flags) #"="))))
+          (pr-str flags))
+      (is (= 2 (:exit-code (sut/execute-command! c)))))))

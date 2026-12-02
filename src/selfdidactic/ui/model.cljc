@@ -124,6 +124,8 @@
   root the project root, used as the work dir of an in-place run."
   [{:keys [worktree? worktree-path]} root]
   (str "Restart the run in " (if worktree? worktree-path root) "? "
-       "This restores the work directory to the run's starting snapshot, including removing files created since then, and discards the work of completed stages and any uncommitted or untracked changes there. Gitignored files are left alone. Run history, run records and logs are kept."
+       "This restores the work directory to the run's starting snapshot, including removing files created since then, and discards the work of completed stages and any uncommitted or untracked changes there. Gitignored files are left alone. Run history, run records and logs are kept. Refs, HEAD and the index are not touched"
+       (when worktree? " nor is the main checkout")
+       "."
        (when-not worktree?
          " This is an in-place run: .switchfield/ fragments edited since the run began are reverted too.")))

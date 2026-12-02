@@ -58,7 +58,16 @@
    [nil "--headless" "no progress line on the terminal (log output is unchanged)"]
    [nil "--ui" "serve the web UI on 127.0.0.1 and block"]
    [nil "--ui-port PORT" "with --ui: the port to listen on (default 7777)"
-    :parse-fn parse-long :validate [some? "must be a number"]]])
+    :parse-fn parse-long :validate [#(and % (<= 1 % 65535)) "must be a number from 1 to 65535"]]])
+
+(def ^:private ui-conflicts
+  "Options a --ui server must not pass on to the runs it starts."
+  [[:restart "--restart"] [:force-unlock "--force-unlock"] [:validate "--validate"]
+   [:generate-agents "--generate-agents"] [:existing "--existing"] [:pipeline "--pipeline"]])
+
+(defn- ui-conflict-flags [options]
+  (concat (for [[k flag] ui-conflicts :when (some? (get options k))] flag)
+          (case (:worktree options) true ["--worktree"] false ["--no-worktree"] nil)))
 
 (defn- usage
   [summary]
@@ -124,6 +133,11 @@
       (some str/blank? spec-paths)
       (usage-error summary
                    ["Option --spec requires a non-blank path."])
+
+      (and (:ui options) (seq (ui-conflict-flags options)))
+      (usage-error summary
+                   [(str "Option --ui cannot be combined with " (str/join ", " (ui-conflict-flags options))
+                         "; the UI passes only --config, --spec and --allow-dirty on to the runs it starts.")])
 
       :else
       {:kind :run
@@ -363,8 +377,7 @@
 (defn- ui-response!
   [{:keys [port cli-args]}]
   (let [root (git/toplevel ".")
-        {:keys [port]} (server/start! {:root root :branch (git/branch root)
-                                       :cli-args cli-args :port port})]
+        {:keys [port]} (server/start! {:root root :cli-args cli-args :port port})]
     (println (str "http://127.0.0.1:" port))
     (flush)
     @(promise)))

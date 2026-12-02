@@ -114,6 +114,8 @@
     (is (not (re-find #"/proj" wt)))
     (is (.contains ^String wt common))
     (is (not (re-find #"in-place" wt)))
+    (is (.contains ^String wt "Run history, run records and logs are kept. Refs, HEAD and the index are not touched nor is the main checkout."))
+    (is (.contains ^String inplace "Run history, run records and logs are kept. Refs, HEAD and the index are not touched. This is an in-place run"))
     (is (re-find #"/proj" inplace))
     (is (.contains ^String inplace common))
     (is (re-find #"This is an in-place run: \.switchfield/ fragments edited since the run began are reverted too\.$" inplace))))
