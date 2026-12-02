@@ -110,3 +110,12 @@
   "Item names become keywords in EDN fragments: letters, digits, _ and - only."
   [s]
   (boolean (and (string? s) (re-matches #"[A-Za-z0-9_-]+" s))))
+
+(defn restart-confirm-text
+  "Confirmation text for Restart. rv is the run-view (:worktree? :worktree-path);
+  root the project root, used as the work dir of an in-place run."
+  [{:keys [worktree? worktree-path]} root]
+  (str "Restart the run in " (if worktree? worktree-path root) "? "
+       "This restores the work directory to the run's starting snapshot, including removing files created since then, and discards the work of completed stages and any uncommitted or untracked changes there. Gitignored files are left alone. Run history, run records and logs are kept."
+       (when-not worktree?
+         " This is an in-place run: .switchfield/ fragments edited since the run began are reverted too.")))

@@ -105,3 +105,15 @@
 (deftest item-layers-two-repo-files
   (is (= :repo-only (m/item-layers {:defined-in ["r1" "r2"]}
                                    [{:file "r1" :dir :repo} {:file "r2" :dir :repo}]))))
+
+(deftest restart-confirm-text
+  (let [common "This restores the work directory to the run's starting snapshot, including removing files created since then, and discards the work of completed stages and any uncommitted or untracked changes there. Gitignored files are left alone. Run history, run records and logs are kept."
+        wt     (m/restart-confirm-text {:worktree? true :worktree-path "/wt/x"} "/proj")
+        inplace (m/restart-confirm-text {:worktree? false} "/proj")]
+    (is (re-find #"/wt/x" wt))
+    (is (not (re-find #"/proj" wt)))
+    (is (.contains ^String wt common))
+    (is (not (re-find #"in-place" wt)))
+    (is (re-find #"/proj" inplace))
+    (is (.contains ^String inplace common))
+    (is (re-find #"This is an in-place run: \.switchfield/ fragments edited since the run began are reverted too\.$" inplace))))

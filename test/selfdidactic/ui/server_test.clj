@@ -39,6 +39,7 @@
     (let [[st v] (call s "GET" "/api/timetable")]
       (is (= 200 st))
       (is (= "main" (:branch v)))
+      (is (= (str root) (str (:root v))))
       (is (= :none (get-in v [:lock :state])))
       (is (= :test-writer (get-in v [:merged :pipelines :development :steps 0 :agent]))))
     (let [[st v] (call s "POST" "/api/apply"

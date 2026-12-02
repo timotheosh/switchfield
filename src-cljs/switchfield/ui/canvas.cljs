@@ -55,7 +55,16 @@
                                  n (when-not (str/blank? v) (js/parseInt v 10))]
                              (when (not= n max-n) (set-max! p i n)))}]])]))
 
-(defn- node [p steps i problems back off?]
+(def ^:private status-icon
+  {:pending "○" :ok "✓" :violations "⚠" :failed "✗" :redirected "↩"})
+
+(defn- run-badge [{:keys [status attempts redirects violations log]}]
+  [:div.run {:class (name status)}
+   [:span {:aria-hidden true} (status-icon status)] " " (name status)
+   [:span.muted (str " · attempts " attempts " · redirects " redirects " · violations " (count violations))]
+   (when log [:span " " [:button {:on-click #(state/show-log! log)} "log"]])])
+
+(defn- node [p steps i problems back off? rs]
   (let [{:keys [prompt concurrent] :as step} (nth steps i)]
     [:div.node {:draggable (not off?) :data-i i
                 :class (when (seq problems) "bad")
@@ -65,6 +74,7 @@
                 :on-drop #(do (.preventDefault %) (when-not off? (move! p @dragging i)) (reset! dragging nil))}
      [:div.title [:b (str "#" i " ")] (step-label step) " " (when prompt [:span.muted (pr-str prompt)])
       (when back [:span.back (str " ↩ back to #" back)])]
+     (when rs [run-badge rs])
      (for [[k pr] (map-indexed vector problems)]
        ^{:key k} [:div.problem (pr-str (dissoc pr :root))])
      [:div.row
@@ -99,7 +109,7 @@
      ^{:key k} [:path {:d d :fill "none" :stroke "var(--arrow)" :stroke-width 1.5
                        :marker-end "url(#arrowhead)"}])])
 
-(defn canvas [view p]
+(defn canvas [view p run-steps]
   (let [el (atom nil) paths (r/atom []) resize (atom nil)
         update! (fn [this]
                   (when-let [e @el]
@@ -114,7 +124,7 @@
       :component-did-update update!
       :component-will-unmount #(.removeEventListener js/window "resize" @resize)
       :reagent-render
-      (fn [view p]
+      (fn [view p run-steps]
         (let [steps   (get-in view [:merged :pipelines p :steps])
               by-node (model/problems->nodes (:problems view) (:pipeline-problems view) p)
               back    (into {} (map (juxt :from :to)) (model/redirect-edges steps))
@@ -130,4 +140,4 @@
               (when concurrent? [:div.muted "concurrent"])
               [:div.members
                (for [{:keys [index]} members]
-                 ^{:key index} [node p steps index (get by-node index) (back index) off?])]])]))})))
+                 ^{:key index} [node p steps index (get by-node index) (back index) off? (get run-steps index)])]])]))})))

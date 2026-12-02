@@ -29,7 +29,7 @@
     ["GET" "/api/timetable"]
     (if-not branch
       (reply 200 {:error :detached-head})
-      (reply 200 (assoc (svc/view root branch) :branch branch :lock (runs/lock-state dir))))
+      (reply 200 (assoc (svc/view root branch) :branch branch :root root :lock (runs/lock-state dir))))
 
     ["POST" "/api/apply"] (reply 200 (svc/apply-ops! root branch (:ops body)))
     ["POST" "/api/save"] (reply 200 (svc/save-text! root branch (:file body) (:text body)))
