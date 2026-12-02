@@ -15,21 +15,37 @@
 (defn- dissoc-in-steps [m]
   (update-in m [:pipelines :development] dissoc :steps))
 
+(defn- move [from to]
+  (:text (fragments/apply-op
+          src {:op :move :path [:pipelines :development :steps] :from from :to to})))
+
+(defn- steps-of [text] (get-in (reading text) [:pipelines :development :steps]))
+
+(defn- outside-steps [text]
+  (concat (take 6 (step-lines text))
+          (drop-while #(not (str/includes? % ":created")) (step-lines text))))
+
+(def ^:private second-unit
+  "    ;; second step, with   odd   spacing\n    {:agent   :implementer    :prompt :implementer}   ; trailing note\n")
+
+(def ^:private third-unit
+  "    ;; third step\n    {:agent :reviewer\n     :prompt :correctness-review\n     :verdict :findings}")
+
 (deftest move-preserves-unrelated-text
-  (let [{:keys [text]} (fragments/apply-op
-                        src {:op :move :path [:pipelines :development :steps] :from 0 :to 2})
-        before (reading src)
-        after (reading text)
-        steps (get-in before [:pipelines :development :steps])]
-    (is (= [(steps 1) (steps 2) (steps 0)]
-           (get-in after [:pipelines :development :steps])))
-    (is (= (dissoc-in-steps before) (dissoc-in-steps after)))
-    (testing "every comment stays exactly where it was"
-      (is (= (re-seq #";.*" src) (re-seq #";.*" text))))
-    (testing "lines outside the steps vector are byte-identical and in place"
-      (is (= (take 6 (step-lines src)) (take 6 (step-lines text))))
-      (is (= (drop-while #(not (str/includes? % ":created")) (step-lines src))
-             (drop-while #(not (str/includes? % ":created")) (step-lines text)))))))
+  (doseq [[from to] [[0 2] [1 0] [2 0] [1 2]]]
+    (let [text (move from to)
+          orig (steps-of src)
+          without (into (subvec orig 0 from) (subvec orig (inc from)))]
+      (testing (str from " -> " to)
+        (is (= (vec (concat (take to without) [(orig from)] (drop to without)))
+               (steps-of text)))
+        (is (= (outside-steps src) (outside-steps text))
+            "lines outside the moved range are byte-identical")
+        (is (str/includes? text "   [;; first step\n") "header comment stays put")
+        (is (str/includes? text second-unit)
+            "own-line comment above and same-line trailing comment travel with the step")
+        (is (str/includes? text third-unit) "own-line comment travels with the step")
+        (is (str/includes? text "]   ;; end of steps\n"))))))
 
 (deftest assoc-redirect-preserves-text
   (let [{:keys [text]} (fragments/apply-op
@@ -54,6 +70,12 @@
     (is (str/includes? text ";; second step, with   odd   spacing"))))
 
 (deftest unsupported-leaves-text
-  (is (:unsupported (fragments/apply-op src {:op :assoc-in :path [:pipelines :development :created :x] :value 1})))
-  (is (:unsupported (fragments/apply-op src {:op :assoc-in :path [:pipelines :development :tagged :a] :value 2})))
-  (is (:unsupported (fragments/apply-op src {:op :move :path [:skills] :from 0 :to 1}))))
+  (is (:unsupported (fragments/apply-op src {:op :move :path [:skills] :from 0 :to 1})))
+  (doseq [op [{:op :assoc-in :path [:pipelines :development :created :x] :value 1}
+              {:op :assoc-in :path [:pipelines :development :tagged :a] :value 2}
+              {:op :move :path [:skills] :from 0 :to 1}
+              {:op :dissoc-in :path [:pipelines :development :steps 0]}
+              {:op :assoc-in :path [:skills :f] :value inc}]]
+    (let [r (fragments/apply-op src op)]
+      (is (:unsupported r) (pr-str op))
+      (is (not (contains? r :text)) (pr-str op)))))
