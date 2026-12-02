@@ -47,7 +47,7 @@
                     "-cp" (System/getProperty "java.class.path")
                     "--add-opens=java.base/java.nio=ALL-UNNAMED"
                     "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
-                    "selfdidactic.switchfield"]
+                    "clojure.main" "-m" "selfdidactic.switchfield"]
                    (strip-ui args)
                    ["--pipeline" (name pipeline)]
                    (when restart? ["--restart"])

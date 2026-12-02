@@ -117,3 +117,18 @@
     (is (re-find #"/proj" inplace))
     (is (.contains ^String inplace common))
     (is (re-find #"This is an in-place run: \.switchfield/ fragments edited since the run began are reverted too\.$" inplace))))
+
+(deftest run-view-overlay-stale
+  (let [st  [{:agent :a} {:agent :b} {:command {:args ["x"]}}]
+        att (fn [i agent] (attempt i 1 {:agent agent}))
+        ok  [header (att 0 :a) (att 1 :b) (att 2 :command)]]
+    (is (false? (:overlay-stale? (m/run-view ok st))))
+    (testing "steps removed: no throw, stale"
+      (let [v (m/run-view ok (subvec st 0 1))]
+        (is (true? (:overlay-stale? v)))
+        (is (= 1 (count (:steps v))))))
+    (testing "reordered agents"
+      (is (true? (:overlay-stale? (m/run-view ok [(st 1) (st 0) (st 2)])))))
+    (testing "empty steps, out-of-range redirect and terminal do not throw"
+      (is (true? (:overlay-stale? (m/run-view (conj ok redirect {:entry :terminal :status :step-failed :step 2}) []))))
+      (is (= [] (:steps (m/run-view ok [])))))))

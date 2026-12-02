@@ -7,7 +7,9 @@
   "Calculate what the latest generation of a run looks like: only entries from
   the last :header on count (resume and restart append a new header to the
   same record). Without a :terminal it is :running, or :interrupted when
-  lock-state (optional) says nothing holds the lock. A resumed header's
+  lock-state (optional) says nothing holds the lock. Entries whose step index is out of range are ignored, and :overlay-stale? is
+  true when an attempt's :agent differs from the current step's label (or its
+  index is out of range). A resumed header's
   :skipped-stages (group indexes) show as :ok with no attempts."
   ([entries steps] (run-view entries steps :running))
   ([entries steps lock-state]
@@ -23,7 +25,7 @@
                         steps))
          view     (reduce
                    (fn [acc {:keys [entry step from violations log process] :as e}]
-                     (case entry
+                     (case (when (contains? acc (if (= :redirect entry) from step)) entry)
                        :attempt (update acc step assoc
                                         :status (cond (seq violations) :violations
                                                       (not= :ok process) :failed
@@ -35,7 +37,12 @@
                        acc))
                    init entries)
          failed   (:step terminal)
-         view     (if (and terminal (not= :success (:status terminal)) failed
+         stale?   (boolean (some (fn [{:keys [entry step agent]}]
+                                   (and (= :attempt entry)
+                                        (or (not (integer? step)) (>= step (count steps)) (neg? step)
+                                            (not= agent (or (:agent (nth steps step)) :command)))))
+                                 entries))
+         view     (if (and terminal (contains? view failed) (not= :success (:status terminal)) failed
                            (not= :violations (:status (get view failed))))
                     (assoc-in view [failed :status] :failed)
                     view)
@@ -45,6 +52,7 @@
                            terminal :failed
                            (= :running lock-state) :running
                            :else :interrupted)
+              :overlay-stale? stale?
               :resumed? (boolean (:resumed? header))
               :worktree? (boolean wt)
               :worktree-path (:path wt)}

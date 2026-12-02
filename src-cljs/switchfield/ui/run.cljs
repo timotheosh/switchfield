@@ -17,13 +17,14 @@
         hp      (:pipeline (last (filter #(= :header (:entry %)) entries)))]
     (when hp
       {:pipeline hp
-       :rv (model/run-view entries (get-in view [:merged :pipelines hp :steps] []) (:state (:lock run)))})))
+       :rv (try (model/run-view entries (get-in view [:merged :pipelines hp :steps] []) (:state (:lock run)))
+                (catch :default _ nil))})))
 
 (defn overlay
   "Per-step run data when the latest run is of the selected pipeline, else nil."
   [view run selected]
   (let [{:keys [pipeline rv]} (run-data view run)]
-    (when (= pipeline selected) (:steps rv))))
+    (when (and (= pipeline selected) rv (not (:overlay-stale? rv))) (:steps rv))))
 
 (defn- delay-ms [{:keys [view fast-until]}]
   (if (or (= :running (:state (:lock view))) (< (js/Date.now) (or fast-until 0))) 2000 10000))
@@ -61,6 +62,8 @@
       (when (= :stale (:state (:lock view)))
         [:div.banner "A previous run's lock is stale (its process is gone). Clear it with `switchfield --force-unlock` (or run again with --force-unlock)."])]
      (when-let [e (:run-error @state/app)] [:div.error {:role "alert"} (str "Run status: " e)])
+     (when (:overlay-stale? rv)
+       [:div.muted "The pipeline changed since this run; step statuses are hidden."])
      (when rv
        [:div.muted (str "Run of " (name hp) ": " (name (:state rv))
                         (when (:exit-status rv) (str ", " (get exit-text (:exit-status rv) (name (:exit-status rv)))))

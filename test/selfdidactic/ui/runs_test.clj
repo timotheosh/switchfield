@@ -52,7 +52,7 @@
     (is (pos? pid))
     (is (= [(str stub) "-cp"] (take 2 argv)))
     (is (= ["--add-opens=java.base/java.nio=ALL-UNNAMED" "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
-            "selfdidactic.switchfield" "--config" "c.edn" "--pipeline" "dev" "--restart"
+            "clojure.main" "-m" "selfdidactic.switchfield" "--config" "c.edn" "--pipeline" "dev" "--restart"
             "--no-worktree" "--headless"]
            (drop 3 argv)))
     (testing "child runs in root"
