@@ -20,7 +20,7 @@ https://github.com/selfdidactic/switchfield and install Clojure CLI.
 Run the CLI from source:
 
 #+begin_example
-$ clojure -M:run-m --spec path/to/spec.md
+$ clojure -M:run --spec path/to/spec.md
 {:spec "path/to/spec.md"}
 #+end_example
 
@@ -33,7 +33,7 @@ matched case-insensitively.
 Running without arguments uses the bundled =switchfield.toml=:
 
 #+begin_example
-$ clojure -M:run-m
+$ clojure -M:run
 {:spec "resources/sample-project/specification.md"}
 #+end_example
 
@@ -55,7 +55,7 @@ To run the UI from source, compile the front end once, then start it:
 #+begin_example
 $ npm ci
 $ npx shadow-cljs compile app
-$ clojure -M:run-m --ui
+$ clojure -M:run --ui
 #+end_example
 
 Then run the same CLI from the generated jar:
@@ -158,11 +158,16 @@ key such as =:agent= is reported:
 
 | Root         | Required | Contents                                          |
 |--------------+----------+---------------------------------------------------|
-| =:harnesses= | yes      | name → ={:command string ...}= (extra keys allowed) |
-| =:agents=    | yes      | name → ={:harness kw :model string ...}= (=:skills=, =:writes=, ... below) |
-| =:prompts=   | yes      | name → ={:path string}=                             |
+| =:harnesses= | no       | name → ={:command string ...}= (extra keys allowed) |
+| =:agents=    | no       | name → ={:harness kw :model string ...}= (=:skills=, =:writes=, ... below) |
+| =:prompts=   | no       | name → ={:path string}=                             |
 | =:pipelines= | yes      | name → ={:steps [{:agent kw ...} or {:command {:args [...]} ...} ...]}=, at least one step |
 | =:skills=    | no       | name → ={:path string}=                             |
+
+Only =:pipelines= is required. A pipeline of =:command= steps needs no agents,
+harnesses or prompts; an agent step that names an agent, harness or prompt the
+timetable lacks is reported per pipeline (=:unknown-agent=, =:unknown-harness=,
+=:unknown-prompt=) before it runs.
 
 Validation is structural only: references between sections (an agent's
 harness, a step's prompt) are not checked. A failure throws =ex-info= whose
@@ -173,7 +178,7 @@ data lists the =:problems=.
 :CUSTOM_ID: running-a-pipeline
 :END:
 #+begin_example
-$ clojure -M:run-m --spec spec.md --pipeline development
+$ clojure -M:run --spec spec.md --pipeline development
 #+end_example
 
 The timetable is read from =<project root>/.switchfield/=, then overridden by
@@ -297,7 +302,7 @@ its files.
 :CUSTOM_ID: generating-agent-profiles
 :END:
 #+begin_example
-$ clojure -M:run-m --pipeline development --generate-agents
+$ clojure -M:run --pipeline development --generate-agents
 #+end_example
 
 Plugins that use native agent profiles (kiro, opencode) normally write them
