@@ -6,13 +6,17 @@
         ch.qos.logback/logback-classic {:mvn/version "1.5.32"}
         yogthos/config {:mvn/version "1.2.0"}
         io.github.tonsky/toml-clj {:mvn/version "0.1.0"}
-        datalevin/datalevin {:mvn/version "1.2.11"}}
+        datalevin/datalevin {:mvn/version "1.2.11"}
+        rewrite-clj/rewrite-clj {:mvn/version "1.2.50"}}
  :aliases
  {:repl {:jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED" "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"]
          :main-opts ["-e" "(do (require 'selfdidactic.cli) (in-ns 'selfdidactic.cli) nil)"
                       "-r"]}
-  :run-m {:jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED" "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"]
-          :main-opts ["-m" "selfdidactic.switchfield"]}
+  :run {:jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED" "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"]
+        :main-opts ["-m" "selfdidactic.switchfield"]}
+  :ui {:extra-paths ["src-cljs"]
+       :extra-deps {thheller/shadow-cljs {:mvn/version "3.5.15"}
+                    reagent/reagent {:mvn/version "2.0.1"}}}
   :build {:extra-paths ["src"]
           :deps {io.github.clojure/tools.build
                  {:mvn/version "0.10.14"}}

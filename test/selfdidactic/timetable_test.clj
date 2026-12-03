@@ -38,6 +38,8 @@
   (testing "skills optional, and may be empty"
     (is (tt/valid? (assoc full :skills {})))
     (is (tt/valid? (assoc full :skills {:acd {:path "skills/acd"}}))))
+  (testing "a timetable of command steps needs only :pipelines"
+    (is (tt/valid? {:pipelines {:main {:steps [{:command {:args ["true"]}}]}}})))
   (testing "each required root"
     (doseq [k tt/required-roots]
       (is (= #{:missing-root} (problem-kinds (dissoc full k))))))

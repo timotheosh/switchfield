@@ -8,6 +8,7 @@
             [selfdidactic.progress :as progress]
             [selfdidactic.runner :as runner]
             [selfdidactic.timetable :as timetable]
+            [selfdidactic.ui.server :as server]
             [selfdidactic.version :as version])
   (:import [java.io IOException]))
 
@@ -54,7 +55,19 @@
    [nil "--[no-]worktree" "run in a new git worktree (the default), or in place"]
    [nil "--restart" "DESTRUCTIVE: discard the unfinished run's progress and the uncommitted work in its working tree, and start over from the first step (history is kept)"]
    [nil "--allow-dirty" "start although the checkout has uncommitted changes"]
-   [nil "--headless" "no progress line on the terminal (log output is unchanged)"]])
+   [nil "--headless" "no progress line on the terminal (log output is unchanged)"]
+   [nil "--ui" "serve the web UI on 127.0.0.1 and block"]
+   [nil "--ui-port PORT" "with --ui: the port to listen on (default 7777)"
+    :parse-fn parse-long :validate [#(and % (<= 1 % 65535)) "must be a number from 1 to 65535"]]])
+
+(def ^:private ui-conflicts
+  "Options a --ui server must not pass on to the runs it starts."
+  [[:restart "--restart"] [:force-unlock "--force-unlock"] [:validate "--validate"]
+   [:generate-agents "--generate-agents"] [:existing "--existing"] [:pipeline "--pipeline"]])
+
+(defn- ui-conflict-flags [options]
+  (concat (for [[k flag] ui-conflicts :when (some? (get options k))] flag)
+          (case (:worktree options) true ["--worktree"] false ["--no-worktree"] nil)))
 
 (defn- usage
   [summary]
@@ -121,10 +134,18 @@
       (usage-error summary
                    ["Option --spec requires a non-blank path."])
 
+      (and (:ui options) (seq (ui-conflict-flags options)))
+      (usage-error summary
+                   [(str "Option --ui cannot be combined with " (str/join ", " (ui-conflict-flags options))
+                         "; the UI passes only --config, --spec and --allow-dirty on to the runs it starts.")])
+
       :else
       {:kind :run
        :usage (usage summary)
        :no-args? (empty? args)
+       :args (vec args)
+       :ui? (boolean (:ui options))
+       :ui-port (or (:ui-port options) 7777)
        :validate? (boolean (:validate options))
        :config-path (:config options)
        :pipeline (:pipeline options)
@@ -140,7 +161,7 @@
 (defn resolve-command
   "Calculate what to do from a parsed :run command and the file config.
   First matching row wins, top to bottom."
-  [{:keys [usage no-args? validate? config-path overrides pipeline force-unlock?
+  [{:keys [usage no-args? validate? ui? ui-port args config-path overrides pipeline force-unlock?
            worktree restart? allow-dirty? headless? generate-agents? existing]}
    file-config]
   (let [config (config/merge-overrides file-config overrides)
@@ -150,6 +171,10 @@
                  overrides file-config
                  (config/source-label config-path config/default-resource))]
     (cond
+      ;; The UI needs no spec: it works with the bundled config alone.
+      ui?
+      {:kind :ui :port ui-port :cli-args args}
+
       (and (seq missing) validate?)
       {:kind :missing-keys :message described}
 
@@ -349,6 +374,14 @@
     (catch IOException exception
       (error-response (.getMessage exception)))))
 
+(defn- ui-response!
+  [{:keys [port cli-args]}]
+  (let [root (git/toplevel ".")
+        {:keys [port]} (server/start! {:root root :cli-args cli-args :port port})]
+    (println (str "http://127.0.0.1:" port))
+    (flush)
+    @(promise)))
+
 (defn execute-command!
   "Perform a command and return response data."
   [{:keys [kind usage config message] :as command}]
@@ -363,7 +396,8 @@
     :show (show-response config)
     :validate (validate-response! command)
     :generate-agents (generate-agents-response! command)
-    :run-pipeline (run-pipeline-response! command)))
+    :run-pipeline (run-pipeline-response! command)
+    :ui (ui-response! command)))
 
 (defn emit-response!
   "Write response data to the appropriate output streams."
