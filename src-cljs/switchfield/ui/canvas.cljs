@@ -38,6 +38,29 @@
    [:span.muted (str " · attempts " attempts " · redirects " redirects " · violations " (count violations))]
    (when log [:span " " [:button {:on-click #(state/show-log! log)} "log"]])])
 
+(def ^:private starter-harness
+  {:op :assoc-in :path [:harnesses :opencode] :value {:command "opencode" :model {:parameter "-m"}}})
+
+(defn- header-problem
+  "A pipeline-header problem; a missing :agents/:harnesses root gets a button that adds a starter one."
+  [{:keys [problem root] :as pr}]
+  (let [{:keys [merged lock]} (:view @state/app)
+        hs  (keys (:harnesses merged))
+        ops (when (= :missing-root problem)
+              (case root
+                :harnesses [starter-harness]
+                :agents (cond-> []
+                          (empty? hs) (conj starter-harness)
+                          true (conj {:op :assoc-in :path [:agents :default]
+                                      :value {:harness (or (first hs) :opencode) :model "provider/model"}}))
+                nil))]
+    (if ops
+      [:div.problem (str "The timetable has no " (name root) " yet; every timetable needs at least one. ")
+       [:button {:disabled (= :running (:state lock)) :on-click #(state/apply! ops)}
+        (str "Add a starter " (if (= :agents root) "agent" "harness"))]
+       [:span.muted " (edit it in the " (if (= :agents root) "Agents" "Harnesses") " tab)"]]
+      [:div.problem (pr-str pr)])))
+
 (defn- node [{:keys [editable? ops]} steps i problems back rs]
   (let [{:keys [prompt] :as step} (nth steps i)
         {:keys [move concurrent]} ops
@@ -117,7 +140,7 @@
            [arrows @paths]
            (when-let [hp (seq (:header by-node))]
              [:div.header-problems
-              (for [[k pr] (map-indexed vector hp)] ^{:key k} [:div.problem (pr-str pr)])])
+              (for [[k pr] (map-indexed vector hp)] ^{:key k} [header-problem pr])])
            (for [{:keys [group members concurrent?]} (model/steps->layout steps)]
              ^{:key group}
              [:div.group {:class (when concurrent? "concurrent")}
