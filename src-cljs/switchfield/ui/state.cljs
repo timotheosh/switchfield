@@ -6,6 +6,11 @@
 
 (def ^:private detached "HEAD is detached: check out a branch to use the switchfield UI.")
 
+(defn confirm!
+  "Ask in the page (browsers can suppress js/confirm); run yes only on Confirm."
+  [msg yes]
+  (swap! app assoc :confirm {:msg msg :yes yes}))
+
 (defn- message [e]
   (let [{:keys [body]} (ex-data e)
         body (if (map? body) (or (:error body) body) body)]

@@ -127,8 +127,8 @@
       s)))
 
 (defn- cancel! []
-  (when (js/confirm "Cancel and discard this draft?")
-    (when-let [s (start-closing!)] (leave! s (:draft @state/app) nil nil))))
+  (state/confirm! "Cancel and discard this draft?"
+                  #(when-let [s (start-closing!)] (leave! s (:draft @state/app) nil nil))))
 
 (defn- save! [{:keys [value original] :as d}]
   (when-let [s (start-closing!)]

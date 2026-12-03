@@ -16,6 +16,11 @@
         lock (:state (:lock view))]
     [:main
      [:h1 "switchfield" (when (:branch view) [:span.muted (str " " (:branch view))])]
+     (when-let [{:keys [msg yes]} (:confirm @state/app)]
+       [:div.node {:role "alertdialog"}
+        [:p msg]
+        [:button {:class "primary" :on-click #(do (swap! state/app dissoc :confirm) (yes))} "Confirm"]
+        [:button {:on-click #(swap! state/app dissoc :confirm)} "Cancel"]])
      (when error [:div.error {:role "alert"} error])
      (when (= :running lock) [:div.banner "Run in progress — editing disabled"])
      (when view

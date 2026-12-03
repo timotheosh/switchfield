@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [reagent.core :as r]
             [selfdidactic.ui.model :as model]
+            [switchfield.ui.api :as api]
             [switchfield.ui.state :as state]))
 
 ;; One row per form field: :path inside the item, :kind, :req (blank is ignored).
@@ -82,7 +83,7 @@
                               (for [o os] ^{:key o} [:option {:value o} (cond (and (= "" o) (= :harness kind)) "—" (= "" o) "none" :else o)])]))]]))
 
 (defn- confirm-post! [msg path body]
-  (when (js/confirm msg) (state/post-view! path body)))
+  (state/confirm! msg #(state/post-view! path body)))
 
 (defn buttons
   "Remove branch override, or Delete and (repo-wide only) Create branch override."
@@ -97,9 +98,9 @@
               [:span.muted " the repo-wide definition will show again"]]
        [:span
         [:button {:disabled off?
-                  :on-click #(when (js/confirm (str "Delete " nm "?"))
-                               (swap! selected dissoc root)
-                               (state/apply! [{:op :dissoc-in :path [root nm]}]))}
+                  :on-click #(state/confirm! (str "Delete " nm "?")
+                                                (fn [] (swap! selected dissoc root)
+                                                  (state/apply! [{:op :dissoc-in :path [root nm]}])))}
          "Delete"]
         (when (= :repo-only layers)
           [:button {:disabled off? :on-click #(state/post-view! "/api/override" {:op :create :item item})}
@@ -124,6 +125,39 @@
          (when (and (not (str/blank? s)) (not ok?)) [:span.problem " letters, digits, _ and - only"])
          (when (and ok? bad) [:span.problem " already exists"])]))))
 
+(defn- item-text
+  "Textarea over the item's Markdown file (a prompt's path, a skill's SKILL.md):
+  loaded on mount (the parent keys it by name and path), written by Save."
+  [root nm off?]
+  (let [st (r/atom {:loading? true})
+        err #(swap! st assoc :loading? false :saving? false :error (str (or (:error (:body (ex-data %))) (ex-message %) %)))]
+    (-> (api/get! (str "/api/file?path=" (name root) "/" (js/encodeURIComponent (name nm))))
+        (.then #(swap! st merge {:loading? false :error (:error %)} (select-keys % [:path :text :exists?])
+                       {:draft (:text %)}))
+        (.catch err))
+    (fn [root nm off?]
+      (let [{:keys [loading? saving? text draft path exists? error]} @st
+            dirty? (not= text draft)]
+        [:div
+         [:div.row [:label (str (if (= :skills root) "SKILL.md" "prompt text") " ") [:span.muted (when path (str path (when-not exists? " (new file)")))]]]
+         (if loading?
+           [:div.muted "loading…"]
+           [:div
+            [:textarea {:disabled (or off? (nil? path)) :rows 14 :style {:width "100%"} :value (or draft "")
+                        :on-change #(swap! st assoc :draft (.. % -target -value))}]
+            [:div.row
+             [:button {:disabled (or off? saving? (not dirty?))
+                       :on-click (fn []
+                                   (swap! st assoc :saving? true :error nil)
+                                   (-> (state/post! "/api/file" {:kind root :name nm :text draft})
+                                       (.then #(if (:error %)
+                                                 (swap! st assoc :saving? false :error (str (:error %)))
+                                                 (swap! st merge {:saving? false :text draft :exists? true})))
+                                       (.catch err)))}
+              "Save text"]
+             (when dirty? [:span.muted " unsaved changes"])
+             (when error [:span.problem (str " " error)])]])]))))
+
 (defn panel [view root]
   (let [{:keys [merged owners fragments problems lock]} view
         off?   (= :running (:state lock))
@@ -142,7 +176,8 @@
        [:div.node
         [:h3 (name nm) " " [:span.badge (some-> (dir-of (:winner owner)) name)]]
         (for [f (fields root)] ^{:key (:path f)} [field root nm item off? merged f])
-        (when (= :prompts root) [:div.muted "Prompt file editing is not supported here."])
+        (when (#{:prompts :skills} root)
+          ^{:key (str root nm (:path item))} [item-text root nm off?])
         [buttons root nm (model/item-layers owner fragments) off?]
         (for [[i p] (map-indexed vector (filter #(and (= root (:root %)) (= nm (first (:path %)))) problems))]
           ^{:key i} [:div.problem (pr-str p)])])]))

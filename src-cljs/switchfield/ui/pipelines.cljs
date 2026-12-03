@@ -10,10 +10,10 @@
   (swap! state/app assoc :pipeline nil :mode nil :draft nil))
 
 (defn- discard! [nm]
-  (when (js/confirm (str "Discard the draft of " (name nm) "?"))
-    (-> (state/post! "/api/draft/discard" {:name nm})
-        (.then #(state/load!))
-        (.catch state/fail!))))
+  (state/confirm! (str "Discard the draft of " (name nm) "?")
+                  #(-> (state/post! "/api/draft/discard" {:name nm})
+                       (.then (fn [_] (state/load!)))
+                       (.catch state/fail!))))
 
 (defn- resume! [{:keys [merged drafts]} nm]
   (let [{:keys [value original]} (get drafts nm)]

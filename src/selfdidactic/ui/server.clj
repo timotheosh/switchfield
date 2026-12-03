@@ -7,6 +7,7 @@
             [selfdidactic.pipeline :as pipeline]
             [selfdidactic.ui.drafts :as drafts]
             [selfdidactic.ui.model :as model]
+            [selfdidactic.ui.item-files :as item-files]
             [selfdidactic.ui.runs :as runs]
             [selfdidactic.ui.timetable-service :as svc])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
@@ -31,12 +32,13 @@
   [method path query body]
   (cond
     (and (= "POST" method) (not (map? body))) :body-not-a-map
-    (and (= "GET /api/log" (str method " " path)) (nil? query)) :missing-path
+    (and (#{"GET /api/log" "GET /api/file"} (str method " " path)) (nil? query)) :missing-path
     (not= "POST" method) nil
     (and (#{"/api/apply" "/api/preview"} path)
          (not (and (sequential? (:ops body)) (every? #(and (map? %) (op-kinds (:op %))) (:ops body)))))
     :bad-ops
     (and (#{"/api/draft" "/api/draft/discard"} path) (not (keyword? (:name body)))) :bad-name
+    (and (= "/api/file" path) (not (and (#{:prompts :skills} (:kind body)) (keyword? (:name body)) (string? (:text body))))) :bad-file
     (and (= "/api/override" path) (not (#{:create :remove} (:op body)))) :bad-op
     (and (= "/api/run" path) (not (keyword? (:pipeline body)))) :missing-pipeline))
 
@@ -69,6 +71,12 @@
         ["POST" "/api/preview"] (reply 200 (svc/preview-ops root branch (:ops body)))
         ["POST" "/api/draft"] (reply 200 (drafts/write! root branch (:name body) (:value body) (:original body)))
         ["POST" "/api/draft/discard"] (reply 200 (drafts/discard! root branch (:name body)))
+        ["GET" "/api/file"] ; query: <kind>/<name>, e.g. prompts/ACD
+        (let [[kind nm] (str/split query #"/" 2)]
+          (if (and (#{"prompts" "skills"} kind) (not (str/blank? nm)))
+            (reply 200 (item-files/read-file root branch (keyword kind) (keyword nm)))
+            (reply 400 {:error :bad-file})))
+        ["POST" "/api/file"] (reply 200 (item-files/write-file! root branch (:kind body) (:name body) (:text body)))
         ["POST" "/api/save"] (reply 200 (svc/save-text! root branch (:file body) (:text body)))
         ["POST" "/api/override"]
         (reply 200 ((case (:op body) :create svc/create-override! :remove svc/remove-override!)

@@ -61,8 +61,8 @@
       (when unfinished?
         [:<>
          [:button {:class "primary" :disabled (= :stale lock) :on-click #(start! (or hp pipeline) false)} "Resume"]
-         [:button {:on-click #(when (js/confirm (model/restart-confirm-text rv (:root view)))
-                                (start! (or hp pipeline) true))} "Restart"]])
+         [:button {:on-click #(state/confirm! (model/restart-confirm-text rv (:root view))
+                                                (fn [] (start! (or hp pipeline) true)))} "Restart"]])
       (when (= :stale lock)
         [:div.banner "A previous run's lock is stale (its process is gone). Clear it with `switchfield --force-unlock` (or run again with --force-unlock)."])]
      (when-let [{:keys [exit log]} (:child run)]

@@ -159,3 +159,19 @@
     (is (= 400 (first (call s "POST" "/api/draft/discard" :body {:branch "main"}))))
     (is (= 400 (first (call s "POST" "/api/preview" :body {:branch "main" :ops [{:op :frob}]}))))
     (is (= 409 (first (call s "POST" "/api/draft" :body {:branch "other" :name :a}))))))
+
+(deftest item-file-read-write
+  (with-server [s root]
+    (spit (io/file root ".switchfield/prompts.edn") "{:prompts {:ACD {:path \"prompts/ACD.md\"} :bad {:path \"../../x.md\"}}}")
+    (let [branch (:branch (second (call s "GET" "/api/timetable")))]
+      (is (= [200 {:path "prompts/ACD.md" :text "" :exists? false}] (call s "GET" "/api/file?path=prompts/ACD")))
+      (is (= 200 (first (call s "POST" "/api/file" :body {:branch branch :kind :prompts :name :ACD :text "hello"}))))
+      (is (= "hello" (slurp (io/file root ".switchfield/prompts/ACD.md"))))
+      (is (= "hello" (:text (second (call s "GET" "/api/file?path=prompts/ACD")))))
+      (is (:error (second (call s "POST" "/api/file" :body {:branch branch :kind :prompts :name :bad :text "x"}))))
+      (is (not (.exists (.getCanonicalFile (io/file root "../x.md")))))
+      (is (= 400 (first (call s "POST" "/api/file" :body {:branch branch :kind :prompts :name "ACD" :text "x"}))))
+      (spit (io/file root ".switchfield/skills.edn") "{:skills {:S {:path \"skills/S\"}}}")
+      (is (= "skills/S/SKILL.md" (:path (second (call s "GET" "/api/file?path=skills/S")))))
+      (is (= 200 (first (call s "POST" "/api/file" :body {:branch branch :kind :skills :name :S :text "# s"}))))
+      (is (= "# s" (slurp (io/file root ".switchfield/skills/S/SKILL.md")))))))
