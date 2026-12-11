@@ -1,0 +1,6 @@
+{:harnesses
+ {;; Like :kiro, plus shell access so the reviewer can run the project's tests.
+  :kiro-exec
+  {:command "kiro-cli"
+   :model {:parameter "--model"}
+   :extra-params ["--trust-tools=fs_read,fs_write,execute_bash"]}}}

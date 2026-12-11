@@ -1,0 +1,21 @@
+{:pipelines
+ {:new-features
+  ;; Tests first, reviewed for coverage against the specification, then the
+  ;; implementation, reviewed by running the tests. Each reviewer sends the run
+  ;; back to the step before it (at most twice) when it reports findings.
+  {:steps
+   [{:agent :nf-test-writer
+     :prompt :nf-test-writer}
+
+    {:agent :nf-test-reviewer
+     :prompt :nf-test-review
+     :verdict :findings
+     :redirect {:agent :nf-test-writer :max 2}}
+
+    {:agent :nf-implementer
+     :prompt :nf-implementer}
+
+    {:agent :nf-implementer-reviewer
+     :prompt :nf-implementer-review
+     :verdict :findings
+     :redirect {:agent :nf-implementer :max 2}}]}}}
