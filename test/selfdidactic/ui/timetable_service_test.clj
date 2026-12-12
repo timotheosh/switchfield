@@ -1,6 +1,7 @@
 (ns selfdidactic.ui.timetable-service-test
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [selfdidactic.ui.timetable-service :as svc]))
 
@@ -10,7 +11,8 @@
   (let [root (str (java.nio.file.Files/createTempDirectory
                    "tt" (make-array java.nio.file.attribute.FileAttribute 0)))]
     (.mkdirs (io/file root ".switchfield"))
-    (doseq [f (.listFiles (io/file "resources/timetable")) :when (.isFile f)]
+    (doseq [f (.listFiles (io/file "resources/timetable"))
+            :when (and (.isFile f) (str/starts-with? (.getName f) "example-"))]
       (spit (io/file root ".switchfield" (.getName f)) (slurp f)))
     root))
 
