@@ -462,6 +462,15 @@ every request: the page shows the branch checked out now, every API route
 answers 409 on a detached HEAD, and a change made by a page loaded on another
 branch is refused with 409; the page then reloads and says so.
 
+To use the UI on another repository, build the jar once (=clojure -T:build ci=)
+and start it from inside that repository; give it its own port if another UI is
+running:
+
+#+begin_example
+$ cd /path/to/other-repo
+$ java -jar /path/to/switchfield/target/net.clojars.selfdidactic/switchfield-0.1.0-SNAPSHOT.jar --ui --ui-port 7793
+#+end_example
+
 =--ui= passes only =--config=, =--spec= (relative paths made absolute) and
 =--allow-dirty= on to the runs it starts; =--ui= together with =--restart=,
 =--force-unlock=, =--validate=, =--generate-agents=, =--existing=,
