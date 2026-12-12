@@ -38,3 +38,8 @@ reports/
 .uml-viewer/
 uml-viewer-log.txt
 # END UML-VIEWER
+
+# Front end
+/resources/public/js
+node_modules/
+.shadow-cljs/

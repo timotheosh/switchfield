@@ -19,7 +19,11 @@
    :prompts   ::prompts/prompts
    :skills    ::skills/skills})
 
-(def required-roots #{:agents :harnesses :pipelines :prompts})
+(def required-roots
+  "Only :pipelines is required: agents, harnesses and prompts matter to agent
+  steps, whose references are checked per pipeline (:unknown-agent and so on),
+  so a pipeline of command steps needs none of them."
+  #{:pipelines})
 
 (defn deep-merge
   "Calculate the merge of two values. Maps merge recursively; otherwise the

@@ -22,9 +22,9 @@
 
 ;; -- Small actions ------------------------------------------------------
 
-(defn- hostname [] (.getHostName (InetAddress/getLocalHost)))
+(defn hostname [] (.getHostName (InetAddress/getLocalHost)))
 
-(defn- pid-alive? [pid] (.isPresent (java.lang.ProcessHandle/of (long pid))))
+(defn pid-alive? [pid] (.isPresent (java.lang.ProcessHandle/of (long pid))))
 
 (defn- sha256 [^String s]
   (apply str (map #(format "%02x" %)

@@ -1,0 +1,23 @@
+;; Fixture pipeline file for the fragment editor tests.
+{:pipelines
+ {:development
+  ;; Steps run in order and stop at the first failure.
+  {:steps
+   [;; first step
+    {:agent :test-writer
+     :prompt :test-writer}
+
+    ;; second step, with   odd   spacing
+    {:agent   :implementer    :prompt :implementer}   ; trailing note
+
+    ;; third step
+    {:agent :reviewer
+     :prompt :correctness-review
+     :verdict :findings}]   ;; end of steps
+
+   :created #inst "2020-01-01T00:00:00.000-00:00"
+   :tagged #foo/bar {:a 1}}}
+
+ ;; unrelated root
+ :skills {:review {:prompt "x"}}}
+;; trailing comment

@@ -32,6 +32,10 @@
 (defn ci "Run the CI pipeline of tests (and build the uberjar)." [opts]
   (test opts)
   (b/delete {:path "target"})
+  (println "\nBuilding front end...")
+  (doseq [cmd [["npm" "ci"] ["npx" "shadow-cljs" "release" "app"]]]
+    (when-not (zero? (:exit (b/process {:command-args cmd})))
+      (throw (ex-info "Front-end build failed" {:cmd cmd}))))
   (let [opts (uber-opts opts)]
     (println "\nCopying source...")
     (b/copy-dir {:src-dirs ["resources" "src"] :target-dir class-dir})

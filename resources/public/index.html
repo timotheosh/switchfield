@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>switchfield</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+      :root { --bg:#fff; --fg:#1a1a1a; --card:#f4f4f6; --line:#c8c8d0; --bad:#b00020; --warn:#fff3cd; --muted:#666; --arrow:#5a5ad0; }
+      @media (prefers-color-scheme: dark) {
+        :root { --bg:#16161a; --fg:#e8e8ec; --card:#24242b; --line:#44444e; --bad:#ff6b81; --warn:#4a3d10; --muted:#999; --arrow:#9a9aff; }
+      }
+      body { background:var(--bg); color:var(--fg); font:14px system-ui,sans-serif; margin:1rem; }
+      .muted { color:var(--muted); font-weight:normal; }
+      .node { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:.5rem; margin:.4rem 0; }
+      .handle[draggable=true] { cursor:grab; }
+      .node.bad { border-color:var(--bad); }
+      .group.concurrent { border:2px dashed var(--line); border-radius:8px; padding:.3rem; margin:.4rem 0; }
+      .group.concurrent .members { display:flex; gap:.5rem; flex-wrap:wrap; }
+      .group.concurrent .node { flex:1; margin:.2rem 0; }
+      .problem, .error { color:var(--bad); font-family:monospace; white-space:pre-wrap; }
+      .banner { background:var(--warn); padding:.5rem; border-radius:6px; margin:.5rem 0; font-weight:bold; }
+      .canvas { position:relative; padding-right:90px; }
+      .arrows { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
+      .row { margin-top:.3rem; }
+      .badge { font-size:.8em; border:1px solid var(--line); border-radius:4px; padding:0 .3em; color:var(--muted); }
+      textarea { font:inherit; }
+      .run { margin-top:.3rem; }
+      .run.ok { color:#1b7f3b; } .run.failed, .run.violations { color:var(--bad); }
+      .logpane pre { max-height:24rem; overflow:auto; background:var(--card); padding:.5rem; white-space:pre-wrap; }
+      button.primary { font-weight:bold; }
+      .back { color:var(--muted); }
+    </style></head>
+  <body>
+    <div id="app"></div>
+    <script src="/js/main.js"></script>
+  </body>
+</html>

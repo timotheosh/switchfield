@@ -1,0 +1,205 @@
+(ns selfdidactic.ui.model-test
+  (:require [clojure.edn :as edn]
+            [clojure.test :refer [deftest is testing]]
+            [selfdidactic.ui.model :as m]))
+
+(def steps (:steps (get-in (edn/read-string (slurp "resources/timetable/example-pipeline.edn"))
+                           [:pipelines :development])))
+
+;; entry shapes as the runner appends them (runner.clj run-stage!/finish!)
+(def header {:entry :header :pipeline :development :writes [] :resumed? true})
+(defn attempt [i n & [kw]]
+  (merge {:entry :attempt :step i :agent :x :attempt n :process :ok :verdict nil
+          :violations [] :log (str "logs/r/step-" i ".log")} kw))
+(def redirect {:entry :redirect :from 2 :to 1 :count 1})
+
+(deftest run-view-statuses
+  (let [entries [header (attempt 0 1) (attempt 1 1) (attempt 2 1 {:verdict {:findings [1]}})
+                 redirect (attempt 1 2) (attempt 2 2)
+                 (attempt 3 1 {:violations [{:kind :x}]})
+                 {:entry :terminal :status :violations :step 3}
+                 ]
+        v (m/run-view entries steps)]
+    (is (= [:ok :ok :ok :violations :pending] (map :status (:steps v))))
+    (is (= [1 2 2 1 0] (map :attempts (:steps v))))
+    (is (= [0 0 1 0 0] (map :redirects (:steps v))))
+    (is (= [{:kind :x}] (:violations (nth (:steps v) 3))))
+    (is (= {:state :failed :exit-status :violations :resumed? true}
+           (select-keys v [:state :exit-status :resumed?])))
+    (testing "redirected, failed, success and running"
+      (is (= :redirected (:status (nth (:steps (m/run-view [(attempt 2 1) redirect] steps)) 2))))
+      (let [f (m/run-view [(attempt 0 1) {:entry :terminal :status :step-failed :step 0}] steps)]
+        (is (= :failed (:status (first (:steps f))))))
+      (let [s (m/run-view [header {:entry :terminal :status :success :step nil}] steps)]
+        (is (= :success (:state s))))
+      (is (= :running (:state (m/run-view [header] steps))))
+      (is (= :interrupted (:state (m/run-view [header] steps :stale)))))))
+
+(deftest unfinished
+  (let [rec (fn [& es] {:entries (vec es)})]
+    (is (m/unfinished? (rec header {:entry :terminal :status :violations}) :none))
+    (is (not (m/unfinished? (rec header {:entry :terminal :status :success}) :none)))
+    (is (m/unfinished? (rec header (attempt 0 1)) :stale))
+    (is (m/unfinished? (rec header (attempt 0 1)) :none))
+    (is (not (m/unfinished? (rec header (attempt 0 1)) :running)))
+    (is (not (m/unfinished? nil :none)))))
+
+(deftest layout-and-edges
+  (let [s [{:agent :a} {:agent :b :concurrent true} {:agent :c :concurrent true} {:agent :d}]]
+    (is (= [{:group 0 :members [{:index 0 :step {:agent :a}}] :concurrent? false}
+            {:group 1 :members [{:index 1 :step (s 1)} {:index 2 :step (s 2)}] :concurrent? true}
+            {:group 2 :members [{:index 3 :step {:agent :d}}] :concurrent? false}]
+           (m/steps->layout s))))
+  (is (= [{:from 2 :to 1} {:from 3 :to 1}] (m/redirect-edges steps))))
+
+(deftest latest-generation-only
+  (let [t1 {:entry :terminal :status :violations :step 0}
+        restarted [header (attempt 0 1 {:violations [{:kind :x}]}) t1
+                   {:entry :header :pipeline :development :restarted? true :generation 2}
+                   (attempt 0 1)]
+        v (m/run-view restarted steps)]
+    (is (= :running (:state v)))
+    (is (= [:ok :pending] (map :status (take 2 (:steps v)))))
+    (is (empty? (:violations (first (:steps v)))))
+    (is (not (:resumed? v))))
+  (let [resumed [header (attempt 0 1) (attempt 1 1 {:process :crashed})
+                 {:entry :terminal :status :step-failed :step 1}
+                 {:entry :header :pipeline :development :resumed? true :skipped-stages [0]}]
+        v (m/run-view resumed steps)]
+    (is (= :running (:state v)))
+    (is (= [:ok :pending] (map :status (take 2 (:steps v)))))
+    (is (= [0 0] (map :attempts (take 2 (:steps v)))))
+    (is (:resumed? v))))
+
+(deftest mid-run-failed-attempt-and-mode
+  (is (= :failed (:status (first (:steps (m/run-view [header (attempt 0 1 {:process :crashed})] steps))))))
+  (is (= [true "/w"] ((juxt :worktree? :worktree-path)
+                      (m/run-view [(assoc header :worktree {:path "/w"})] steps))))
+  (is (= [false nil] ((juxt :worktree? :worktree-path) (m/run-view [header] steps)))))
+
+(deftest problem-node-index
+  (let [spec  {:problem :invalid :root :pipelines :path [:development :steps 2 :agent]}
+        other {:problem :invalid :root :pipelines :path [:other :steps 0 :agent]}
+        root  {:problem :unknown-root-key :root :bogus}
+        cw    {:problem :concurrent-writes :step 1 :agent :x :writes ["a"] :pipeline :development}
+        cw2   {:problem :concurrent-writes :step 0 :pipeline :other}
+        hdr   {:problem :agent-missing :pipeline :development}
+        r     (m/problems->nodes [spec other root] [cw cw2 hdr] :development)]
+    (is (= [spec] (get r 2)))
+    (is (= [cw] (get r 1)))
+    (is (= [root hdr] (:header r)))
+    (is (nil? (get r 0)))))
+
+(deftest item-layers
+  (let [frags [{:file ".switchfield/a.edn" :dir :repo}
+               {:file ".switchfield/b/a.edn" :dir :branch}]]
+    (is (= :repo-only (m/item-layers {:defined-in [".switchfield/a.edn"]} frags)))
+    (is (= :both (m/item-layers {:defined-in [".switchfield/a.edn" ".switchfield/b/a.edn"]} frags)))
+    (is (= :branch-only (m/item-layers {:defined-in [".switchfield/b/a.edn"]} frags)))
+    (is (nil? (m/item-layers nil frags)))))
+
+(deftest valid-item-name
+  (doseq [ok ["a" "x-1" "A_b"]] (is (m/valid-item-name? ok) ok))
+  (doseq [bad ["" " " "a)b" "\"x" "x;y" "../x" ":foo" "a b" nil]] (is (not (m/valid-item-name? bad)) (pr-str bad))))
+
+(deftest item-layers-two-repo-files
+  (is (= :repo-only (m/item-layers {:defined-in ["r1" "r2"]}
+                                   [{:file "r1" :dir :repo} {:file "r2" :dir :repo}]))))
+
+(deftest restart-confirm-text
+  (let [common "This restores the work directory to the run's starting snapshot, including removing files created since then, and discards the work of completed stages and any uncommitted or untracked changes there. Gitignored files are left alone. Run history, run records and logs are kept."
+        wt     (m/restart-confirm-text {:worktree? true :worktree-path "/wt/x"} "/proj")
+        inplace (m/restart-confirm-text {:worktree? false} "/proj")]
+    (is (re-find #"/wt/x" wt))
+    (is (not (re-find #"/proj" wt)))
+    (is (.contains ^String wt common))
+    (is (not (re-find #"in-place" wt)))
+    (is (.contains ^String wt "Run history, run records and logs are kept. Refs, HEAD and the index are not touched nor is the main checkout."))
+    (is (.contains ^String inplace "Run history, run records and logs are kept. Refs, HEAD and the index are not touched. This is an in-place run"))
+    (is (re-find #"/proj" inplace))
+    (is (.contains ^String inplace common))
+    (is (re-find #"This is an in-place run: \.switchfield/ fragments edited since the run began are reverted too\.$" inplace))))
+
+(deftest run-view-overlay-stale
+  (let [st  [{:agent :a} {:agent :b} {:command {:args ["x"]}}]
+        att (fn [i agent] (attempt i 1 {:agent agent}))
+        ok  [header (att 0 :a) (att 1 :b) (att 2 :command)]]
+    (is (false? (:overlay-stale? (m/run-view ok st))))
+    (testing "steps removed: no throw, stale"
+      (let [v (m/run-view ok (subvec st 0 1))]
+        (is (true? (:overlay-stale? v)))
+        (is (= 1 (count (:steps v))))))
+    (testing "reordered agents"
+      (is (true? (:overlay-stale? (m/run-view ok [(st 1) (st 0) (st 2)])))))
+    (testing "empty steps, out-of-range redirect and terminal do not throw"
+      (is (true? (:overlay-stale? (m/run-view (conj ok redirect {:entry :terminal :status :step-failed :step 2}) []))))
+      (is (= [] (:steps (m/run-view ok [])))))))
+
+(deftest draft-ops
+  (let [cmd {:command {:args ["make"]}}
+        d   (-> {:steps []}
+                (m/draft-add-step cmd)
+                (m/draft-add-step {:agent :a :prompt "p"})
+                (m/draft-add-step {:agent :b :prompt "q"}))]
+    (is (= [cmd {:agent :a :prompt "p"} {:agent :b :prompt "q"}] (:steps d)))
+    (testing "move uses final index"
+      (is (= [:a :b :command] (map #(or (:agent %) :command) (:steps (m/draft-move-step d 0 2)))))
+      (is (= [:b :command :a] (map #(or (:agent %) :command) (:steps (m/draft-move-step d 2 0)))))
+      (is (= [:b :command :a] (map #(or (:agent %) :command) (:steps (m/draft-move-step (m/draft-move-step d 2 0) 0 0))))))
+    (testing "concurrent"
+      (let [on (m/draft-set-concurrent d 1 true)]
+        (is (true? (get-in on [:steps 1 :concurrent])))
+        (is (not (contains? (get-in (m/draft-set-concurrent on 1 false) [:steps 1]) :concurrent)))))
+    (testing "redirect"
+      (let [d (assoc-in d [:steps 2 :redirect] {:agent :a :verdict "v" :max 2})
+            s (m/draft-set-redirect d 2 "b")]
+        (is (= {:agent :b :verdict "v" :max 2} (get-in s [:steps 2 :redirect])))
+        (is (= :a (get-in (m/draft-set-redirect d 2 :a) [:steps 2 :redirect :agent])))
+        (is (= {:agent :a} (get-in (m/draft-set-redirect (assoc-in d [:steps 2 :redirect] nil) 2 :a) [:steps 2 :redirect])))
+        (is (not (contains? (get-in (m/draft-set-redirect d 2 nil) [:steps 2]) :redirect)))
+        (is (not (contains? (get-in (m/draft-set-redirect d 2 "") [:steps 2]) :redirect)))
+        (is (not (contains? (get-in (m/draft-set-redirect d 2 "  ") [:steps 2]) :redirect)))
+        (is (= 5 (get-in (m/draft-set-redirect-max d 2 5) [:steps 2 :redirect :max])))
+        (is (= {:agent :a :verdict "v"} (get-in (m/draft-set-redirect-max d 2 nil) [:steps 2 :redirect])))))
+    (testing "step field"
+      (is (= "z" (get-in (m/draft-set-step-field d 1 :prompt "z") [:steps 1 :prompt])))
+      (is (not (contains? (get-in (m/draft-set-step-field d 1 :prompt nil) [:steps 1]) :prompt)))
+      (is (= {:args ["x"]} (get-in (m/draft-set-step-field d 0 :command {:args ["x"]}) [:steps 0 :command]))))
+    (testing "remove prunes dangling redirects only"
+      (let [d (-> d (assoc-in [:steps 2 :redirect] {:agent :a})
+                  (m/draft-add-step {:agent :c :redirect {:agent :b}}))
+            r (m/draft-remove-step d 1)]
+        (is (= 3 (count (:steps r))))
+        (is (not (contains? (get-in r [:steps 1]) :redirect)))
+        (is (= {:agent :b} (get-in r [:steps 2 :redirect])))
+        (is (= (:steps d) (:steps (m/draft-remove-step d 9))) "out of range is a no-op")))
+    (testing "save ops"
+      (is (= [] (m/draft-save-ops "p" d (:steps d))))
+      (is (= [{:op :assoc-in :path [:pipelines "p" :steps] :value (:steps d)}]
+             (m/draft-save-ops "p" d [])))
+      (is (= [{:op :assoc-in :path [:pipelines "p"] :value d}]
+             (m/draft-save-ops "p" d nil))))))
+
+(deftest draft-name-and-stale
+  (let [pipes {:dev {:steps []}} drafts {:wip {} :mine {}}]
+    (is (nil? (m/draft-name-problem "new-one" pipes drafts nil)))
+    (is (some? (m/draft-name-problem "a b" pipes drafts nil)))
+    (is (some? (m/draft-name-problem "" pipes drafts nil)))
+    (is (some? (m/draft-name-problem "dev" pipes drafts nil)) "an existing pipeline")
+    (is (some? (m/draft-name-problem "wip" pipes drafts nil)) "another draft")
+    (is (nil? (m/draft-name-problem "mine" pipes drafts :mine)) "its own saved draft"))
+  (let [merged {:pipelines {:p {:steps [{:agent :a}]}}}]
+    (is (false? (m/draft-stale? merged :p [{:agent :a}])))
+    (is (true? (m/draft-stale? merged :p [{:agent :b}])))
+    (is (true? (m/draft-stale? merged :gone [])) "deleted on disk")
+    (is (false? (m/draft-stale? merged :new nil)) "new pipeline, no pipeline of that name")
+    (is (true? (m/draft-stale? merged :p nil)) "stale when a pipeline of that name now exists")))
+
+(deftest draft-autosave-name
+  (let [pipes {:demo {:steps []}} drafts {:wip {}}]
+    (is (true? (m/draft-autosave-name? "fresh" pipes drafts nil)))
+    (is (false? (m/draft-autosave-name? "demo" pipes drafts nil)) "never start a draft under an existing pipeline's name")
+    (is (false? (m/draft-autosave-name? "wip" pipes drafts nil)) "nor another draft's")
+    (is (false? (m/draft-autosave-name? "a/b" pipes drafts nil)))
+    (is (true? (m/draft-autosave-name? "demo" pipes drafts :demo)) "keeps writing once written, if a pipeline appears later")
+    (is (false? (m/draft-autosave-name? "a/b" pipes drafts (keyword "a/b"))))))

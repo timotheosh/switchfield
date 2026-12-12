@@ -20,7 +20,7 @@ https://github.com/selfdidactic/switchfield and install Clojure CLI.
 Run the CLI from source:
 
 #+begin_example
-$ clojure -M:run-m --spec path/to/spec.md
+$ clojure -M:run --spec path/to/spec.md
 {:spec "path/to/spec.md"}
 #+end_example
 
@@ -33,7 +33,7 @@ matched case-insensitively.
 Running without arguments uses the bundled =switchfield.toml=:
 
 #+begin_example
-$ clojure -M:run-m
+$ clojure -M:run
 {:spec "resources/sample-project/specification.md"}
 #+end_example
 
@@ -44,6 +44,18 @@ Build the uberjar:
 
 #+begin_example
 $ clojure -T:build ci
+#+end_example
+
+=ci= also runs =npm ci= and =npx shadow-cljs release app= to compile the web UI
+into the uberjar, so Node and npm are needed to build (not to run the jar). The
+compiled JavaScript (=resources/public/js=) is not committed.
+
+To run the UI from source, compile the front end once, then start it:
+
+#+begin_example
+$ npm ci
+$ npx shadow-cljs compile app
+$ clojure -M:run --ui
 #+end_example
 
 Then run the same CLI from the generated jar:
@@ -72,6 +84,8 @@ switchfield 0.1.0-SNAPSHOT
     --restart          DESTRUCTIVE: discard the unfinished run's progress and the uncommitted work in its working tree, and start over from the first step (history is kept)
     --allow-dirty      start although the checkout has uncommitted changes
     --headless         no progress line on the terminal (log output is unchanged)
+    --ui               serve the web UI on 127.0.0.1 and block
+    --ui-port PORT     with --ui: the port to listen on (default 7777)
 #+end_example
 
 Help takes precedence over every other option (even with an unreadable
@@ -144,11 +158,16 @@ key such as =:agent= is reported:
 
 | Root         | Required | Contents                                          |
 |--------------+----------+---------------------------------------------------|
-| =:harnesses= | yes      | name → ={:command string ...}= (extra keys allowed) |
-| =:agents=    | yes      | name → ={:harness kw :model string ...}= (=:skills=, =:writes=, ... below) |
-| =:prompts=   | yes      | name → ={:path string}=                             |
+| =:harnesses= | no       | name → ={:command string ...}= (extra keys allowed) |
+| =:agents=    | no       | name → ={:harness kw :model string ...}= (=:skills=, =:writes=, ... below) |
+| =:prompts=   | no       | name → ={:path string}=                             |
 | =:pipelines= | yes      | name → ={:steps [{:agent kw ...} or {:command {:args [...]} ...} ...]}=, at least one step |
 | =:skills=    | no       | name → ={:path string}=                             |
+
+Only =:pipelines= is required. A pipeline of =:command= steps needs no agents,
+harnesses or prompts; an agent step that names an agent, harness or prompt the
+timetable lacks is reported per pipeline (=:unknown-agent=, =:unknown-harness=,
+=:unknown-prompt=) before it runs.
 
 Validation is structural only: references between sections (an agent's
 harness, a step's prompt) are not checked. A failure throws =ex-info= whose
@@ -159,7 +178,7 @@ data lists the =:problems=.
 :CUSTOM_ID: running-a-pipeline
 :END:
 #+begin_example
-$ clojure -M:run-m --spec spec.md --pipeline development
+$ clojure -M:run --spec spec.md --pipeline development
 #+end_example
 
 The timetable is read from =<project root>/.switchfield/=, then overridden by
@@ -283,7 +302,7 @@ its files.
 :CUSTOM_ID: generating-agent-profiles
 :END:
 #+begin_example
-$ clojure -M:run-m --pipeline development --generate-agents
+$ clojure -M:run --pipeline development --generate-agents
 #+end_example
 
 Plugins that use native agent profiles (kiro, opencode) normally write them
@@ -305,6 +324,9 @@ of time.
 Note that a normal run still refreshes its own profile before each launch.
 
 *** Resuming and restarting a run
+:PROPERTIES:
+:CUSTOM_ID: resuming-and-restarting-a-run
+:END:
 Datalevin owns execution state; git owns the work products. Each branch keeps
 a Datalevin database in =.switchfield/<branch>/db/= with every run, the stages
 it completed, a fingerprint of what each stage depended on, and the git tree
@@ -424,6 +446,90 @@ harness may extend or override them in the timetable:
 The reason appears in the run record and the failure message; an unlisted
 code is =:unknown=. These describe the /agent's/ exit code; switchfield's own
 exit codes are in the table above.
+
+** Web UI
+:PROPERTIES:
+:CUSTOM_ID: web-ui
+:END:
+=switchfield --ui= serves a browser UI for editing and running pipelines and
+prints its address (default =http://127.0.0.1:7777=; change the port with
+=--ui-port=). It is a local, single-user tool with no authentication: it binds
+=127.0.0.1= only, answers 403 to a request whose =Host= header is not
+=127.0.0.1:<port>= or =localhost:<port>=, and answers 415 to a POST whose
+=Content-Type= is not =application/edn= (400 to a malformed request). It works
+on the checkout it is started in (the git top level). The branch is read on
+every request: the page shows the branch checked out now, every API route
+answers 409 on a detached HEAD, and a change made by a page loaded on another
+branch is refused with 409; the page then reloads and says so.
+
+=--ui= passes only =--config=, =--spec= (relative paths made absolute) and
+=--allow-dirty= on to the runs it starts; =--ui= together with =--restart=,
+=--force-unlock=, =--validate=, =--generate-agents=, =--existing=,
+=--pipeline=, =--worktree= or =--no-worktree= is a usage error (exit 2).
+
+*** Editing
+- The Pipelines tab starts with a list of pipelines (badged repo-wide or branch
+  override, and "draft" when one exists). Opening one shows it read-only: the
+  steps as nodes, redirects as back-arrows, validation problems on the node
+  they belong to, run status, Run/Resume/Restart and the item buttons (Delete,
+  Create/Remove branch override).
+- *Edit pipeline* and *New pipeline* open a wizard that works on a draft:
+  (1) name (new pipelines only), (2) steps: add an agent step (agent and
+  optional prompt) or a command step (one argument per line), remove, reorder
+  with ↑/↓, edit the agent, prompt, verdict or command arguments, (3)
+  concurrent groups and redirects on the canvas (drag a node by its handle ⠿
+  or use ↑/↓ to reorder), (4) review: the draft's validation problems, the
+  fragment file Save will write, the resulting pipeline EDN, and a warning
+  when the pipeline changed on disk since the draft started (Save overwrites
+  it). Nothing touches the fragments until *Save*; *Cancel* deletes the draft
+  after a confirmation.
+- The draft is kept in =<branch dir>/logs/drafts/<name>.edn= (kept out of git by a
+  =.gitignore= the UI creates inside =logs/drafts/=, and like the rest of =logs/= never snapshotted, watched or rolled back). It is
+  written about 3 s after the last change, and at once when you switch tabs,
+  leave the wizard, enter the review step or hide the page; a new pipeline's
+  draft is written once it has a valid name. Leaving the wizard any other way
+  keeps the draft: reopen it with *Resume draft* or delete it with *Discard
+  draft*.
+- *Save* replaces the pipeline's =:steps= (a new pipeline is added whole) and
+  then deletes the draft. Comments inside the replaced =:steps= vector are
+  lost; nothing else in the file changes. Saving a draft with no changes
+  writes nothing. While a run holds the lock the wizard cannot be opened, and
+  if one starts while it is open its controls and *Save* are disabled; the
+  draft is still written.
+- Agents, harnesses, prompts (the path only) and skills have forms. The Raw EDN
+  tab edits the actual source fragment, never a merged timetable.
+- Each item is badged repo-wide (=.switchfield/=) or branch override
+  (=.switchfield/<branch>/=); *Remove branch override* deletes an override.
+- Saves are minimal rewrites that keep comments and formatting (outside a
+  pipeline's replaced =:steps=, see above). A change to a
+  shape the editor cannot place is refused; make it in Raw EDN.
+
+*** Running
+*Run* starts the CLI as a subprocess (via =clojure.main=, with =--headless=,
+and for an unfinished run in the saved run's worktree or in-place mode), so the
+lock, resume, =--restart= and exit codes 3, 4 and 5 are the command line's.
+Progress is polled from the run record =.switchfield/<branch>/runs/<run-id>.edn=;
+the child's own output goes to =.switchfield/<branch>/logs/ui-run.log=, and a
+child that exits with a non-zero code is reported with a button that shows
+that log. Stopping the UI server process leaves a running child alone (it
+ignores the SIGINT/SIGHUP sent to the terminal's process group). While a run
+is unfinished, *Run* is hidden: the CLI resumes the saved run whichever
+pipeline is selected. Run and Resume are disabled while the lock is stale. An
+unfinished run is resumed by default;
+*Restart* asks for confirmation first and does what =--restart= does (see the
+warning under [[#resuming-and-restarting-a-run][Resuming and restarting a run]]): it restores the work directory (the run's
+worktree, or the project root for an in-place run) to the run's starting
+snapshot, deleting files created since and discarding the work of completed
+stages and any uncommitted or untracked changes there. Gitignored files are
+left alone; run history, run records and logs are kept; refs, HEAD and the
+index are not touched, nor (for a worktree run) is the main checkout. For an in-place run,
+=.switchfield/= fragments edited since the run began are reverted too.
+
+*** Edit lock
+While a live process holds the branch's lock, editing is disabled /in the UI
+only/: the server does not enforce it, so a stale page or a run started from
+the CLI can still be edited around. A stale lock (its process is gone) is
+flagged and does not disable editing; clear it with =--force-unlock=.
 
 ** Configuration
 :PROPERTIES:
