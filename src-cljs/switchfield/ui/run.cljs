@@ -72,7 +72,7 @@
      (when (:overlay-stale? rv)
        [:div.muted "The pipeline changed since this run; step statuses are hidden."])
      (when rv
-       [:div.muted (str "Run of " (name hp) ": " (name (:state rv))
+       [:div.runsum {:class (name (:state rv))} (str "Run of " (name hp) ": " (name (:state rv))
                         (when (:exit-status rv) (str ", " (get exit-text (:exit-status rv) (name (:exit-status rv)))))
                         (when (:resumed? rv) " (resumed)")
                         (when (:worktree? rv) (str " in worktree " (:worktree-path rv))))])]))
