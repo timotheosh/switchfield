@@ -108,14 +108,17 @@
         (reply 404 {:error :not-found})))))
 
 (defn- static
-  "Classpath resource for GET / and /js/*, else nil."
+  "Classpath resource for GET /, /style.css and /js/*, else nil."
   [path]
   (when-let [rel (cond (= "/" path) "index.html"
+                       (= "/style.css" path) "style.css"
                        (and (str/starts-with? path "/js/") (not (str/includes? path ".."))) (subs path 1))]
     (io/resource (str "public/" rel))))
 
 (defn- content-type [path]
-  (cond (str/ends-with? path ".js") "text/javascript" :else "text/html"))
+  (cond (str/ends-with? path ".js") "text/javascript"
+        (str/ends-with? path ".css") "text/css"
+        :else "text/html"))
 
 (defn- send! [^HttpExchange ex status ^bytes bs type]
   (.add (.getResponseHeaders ex) "Content-Type" type)

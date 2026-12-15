@@ -305,7 +305,7 @@
      [:div.row
       [:button {:disabled (boolean (:saving? d)) :on-click to-list!} "Back to list"] " "
       [:b (if (str/blank? nm) "New pipeline" nm)] " " [status d]]
-     [:div.row
+     [:div.row.steps
       (for [s (range first-step 5)]
         ^{:key s} [:span {:class (when (not= s step) "muted")}
                    (str s ". " (step-names s)) (when (< s 4) " → ")])]
