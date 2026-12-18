@@ -30,9 +30,9 @@
                       (:extra-params harness)))
    :stdin prompt})
 
-(defn agent-profile [agent-id {:keys [model description system-prompt]}]
+(defn agent-profile [agent-id {:keys [model description]}]
   {:directory [".opencode" "agents"]
    :suffix ".md"
    :contents (str "---\nmode: primary\ndescription: "
                   (json/write-str (or description (str "Switchfield agent " agent-id)))
-                  "\nmodel: " (json/write-str model) "\n---\n" system-prompt "\n")})
+                  "\nmodel: " (json/write-str model) "\n---\n")})

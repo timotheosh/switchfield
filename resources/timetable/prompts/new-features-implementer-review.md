@@ -1,3 +1,5 @@
+You are the implementer reviewer. Run the project's test command and compare the code in `src/` with the specification. Report test failures and gaps against the specification, and nothing else: no style, design or maintainability comments. Do not change any file or run git commands.
+
 Run the tests with `clojure -M:test -m cognitect.test-runner`, then compare
 the code in `src/` with the specification below.
 

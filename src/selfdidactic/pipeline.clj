@@ -17,7 +17,7 @@
 
 (def default-max-violation-retries 2)
 
-(def step-keys #{:agent :prompt :command :timeout-ms :verdict :redirect})
+(def step-keys #{:agent :command :timeout-ms :verdict :redirect})
 
 (def streams #{:stdout :stderr :both})
 
@@ -42,7 +42,7 @@
           (pos? n) (subs s 0 k)
           :else    (subs s (- c k)))))
 
-(def agent-step-keys #{:agent :prompt :verdict :redirect :concurrent})
+(def agent-step-keys #{:agent :verdict :redirect :concurrent})
 
 (def default-max-redirects 2)
 
@@ -159,7 +159,7 @@
       :agents   (select-keys (:agents timetable) agents)
       :harnesses (select-keys (:harnesses timetable)
                               (keep #(get-in timetable [:agents % :harness]) agents))
-      :prompts  (select-keys prompt-texts (keep :prompt members))
+      :prompts  (select-keys prompt-texts (keep #(get-in timetable [:agents % :prompt]) agents))
       :spec     spec-sha256})))
 
 (defn resume-plan
@@ -236,7 +236,7 @@
   [{:keys [config timetable prompt-texts spec]} i step context]
   (let [agent   (get-in timetable [:agents (:agent step)])
         harness (get-in timetable [:harnesses (:harness agent)])
-        text    (get-in prompt-texts [(:prompt step) :text])]
+        text    (get-in prompt-texts [(:prompt agent) :text])]
     (try
       {:command (plugins/step-command!
                  config harness (:agent step) agent
@@ -359,7 +359,7 @@
 (defn- agent-reference-problems [timetable prompt-texts i step]
   (let [agent-name (:agent step)
         agent      (get-in timetable [:agents agent-name])
-        prompt     (:prompt step)]
+        prompt     (:prompt agent)]
     (concat
      (for [k (keys step) :when (not (agent-step-keys k))]
        {:problem :unsupported-step-key :step i :key k})
@@ -368,8 +368,9 @@
      (when (and agent (not (get-in timetable [:harnesses (:harness agent)])))
        [{:problem :unknown-harness :step i :harness (:harness agent)}])
      (cond
+       (nil? agent) nil
        (nil? prompt)
-       [{:problem :missing-prompt :step i}]
+       [{:problem :missing-prompt :step i :agent agent-name}]
        (not (get-in timetable [:prompts prompt]))
        [{:problem :unknown-prompt :step i :prompt prompt}]
        (:error (get prompt-texts prompt))

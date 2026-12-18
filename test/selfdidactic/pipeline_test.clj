@@ -6,11 +6,11 @@
 (def timetable
   {:harnesses {:fake {:command "sh"}
                :oc   {:command "opencode" :model {:parameter "-m"}}}
-   :agents    {:tw   {:harness :fake :model "true" :writes ["test/"]}
-               :impl {:harness :fake :model "true" :writes ["src/"]}}
+   :agents    {:tw   {:harness :fake :prompt :p :model "true" :writes ["test/"]}
+               :impl {:harness :fake :prompt :p :model "true" :writes ["src/"]}}
    :prompts   {:p {:path "p.md"}}
-   :pipelines {:dev {:steps [{:agent :tw :prompt :p}
-                             {:agent :impl :prompt :p}]}}})
+   :pipelines {:dev {:steps [{:agent :tw}
+                             {:agent :impl}]}}})
 
 (def ctx
   {:config {:plugin "fake"} :timetable timetable :pipeline-name :dev
@@ -119,10 +119,11 @@
                    :overlapping-writes)))
   (testing "references and unsupported step keys"
     (let [steps (fn [s] (assoc-in ctx [:timetable :pipelines :dev :steps] s))]
-      (is (contains? (problem-kinds (steps [{:agent :ghost :prompt :p}])) :unknown-agent))
-      (is (contains? (problem-kinds (steps [{:agent :tw :prompt :ghost}])) :unknown-prompt))
-      (is (contains? (problem-kinds (steps [{:agent :tw}])) :missing-prompt))
-      (is (contains? (problem-kinds (steps [{:agent :tw :prompt :p :callback :tw}]))
+      (is (contains? (problem-kinds (steps [{:agent :ghost}])) :unknown-agent))
+      (is (contains? (problem-kinds (assoc-in (steps [{:agent :tw}]) [:timetable :agents :tw :prompt] :ghost)) :unknown-prompt))
+      (is (contains? (problem-kinds (update-in (steps [{:agent :tw}]) [:timetable :agents :tw] dissoc :prompt)) :missing-prompt))
+      (is (contains? (problem-kinds (steps [{:agent :tw :prompt :p}])) :unsupported-step-key))
+      (is (contains? (problem-kinds (steps [{:agent :tw :callback :tw}]))
                      :unsupported-step-key))
       (is (contains? (problem-kinds (steps [{:agent :concurrent :thread []}]))
                      :unsupported-step-key))))
@@ -133,9 +134,9 @@
     (let [c (-> ctx
                 (assoc :config {:plugin "opencode"})
                 (assoc-in [:timetable :agents :tw]
-                          {:harness :oc :model "m" :writes ["test/"] :skills [:acd]})
+                          {:harness :oc :prompt :p :model "m" :writes ["test/"] :skills [:acd]})
                 (assoc-in [:timetable :agents :impl]
-                          {:harness :oc :model "m" :writes ["src/"]}))]
+                          {:harness :oc :prompt :p :model "m" :writes ["src/"]}))]
       (is (= #{:command} (problem-kinds c)))
       (is (empty? (sut/pipeline-problems (assoc-in c [:timetable :agents :tw :skills] []))))))
   (testing "an unknown plugin is data too"
@@ -166,15 +167,15 @@
   (testing "an agent the pipeline does not use contributes nothing"
     (is (= ["src/" "test/"]
            (sut/writes-list (assoc-in timetable [:agents :unused]
-                                      {:harness :fake :model "m" :writes ["unused/"]})
+                                      {:harness :fake :prompt :p :model "m" :writes ["unused/"]})
                             :dev))))
   (testing "empty :writes, repeats and a missing key contribute nothing"
     (let [t (-> timetable
-                (assoc-in [:agents :ro] {:harness :fake :model "m" :writes []})
-                (assoc-in [:agents :bare] {:harness :fake :model "m"})
+                (assoc-in [:agents :ro] {:harness :fake :prompt :p :model "m" :writes []})
+                (assoc-in [:agents :bare] {:harness :fake :prompt :p :model "m"})
                 (assoc-in [:pipelines :dev :steps]
-                          [{:agent :ro :prompt :p} {:agent :bare :prompt :p}
-                           {:agent :impl :prompt :p} {:agent :impl :prompt :p}]))]
+                          [{:agent :ro} {:agent :bare}
+                           {:agent :impl} {:agent :impl}]))]
       (is (= ["src/"] (sut/writes-list t :dev)))))
   (testing "an unknown pipeline has none"
     (is (= [] (sut/writes-list timetable :nope)))))
@@ -243,7 +244,7 @@
       (is (sut/verdict-trips? (assoc-in s [:redirect :verdict] ''some?) :x))
       (is (not (sut/verdict-trips? {:agent :r} [1])))))
   (testing "redirect problems"
-    (let [w {:agent :w :prompt :p}
+    (let [w {:agent :w}
           probs #(set (map :problem (sut/redirect-problems [w %] 1 %)))]
       (is (empty? (probs {:agent :r :verdict :f :redirect {:agent :w}})))
       (is (= #{:unknown-redirect-agent} (probs {:agent :r :verdict :f :redirect {:agent :zz}})))
@@ -263,8 +264,8 @@
                           (-> ctx
                               (assoc-in [:timetable :agents] (merge (:agents timetable) agents))
                               (assoc-in [:timetable :pipelines :dev :steps] steps)))
-          ro {:ro {:harness :fake :model "true" :writes []}}
-          rev (fn [& {:as more}] (merge {:agent :ro :prompt :p :concurrent true} more))]
+          ro {:ro {:harness :fake :prompt :p :model "true" :writes []}}
+          rev (fn [& {:as more}] (merge {:agent :ro :concurrent true} more))]
       (is (empty? (sut/pipeline-problems
                    (with-pipeline [(rev) (rev)] ro))))
       (is (= [{:problem :concurrent-writes :step 1 :agent :impl :writes ["src/"]}]
@@ -273,10 +274,10 @@
                       (with-pipeline [(rev) (rev :agent :impl)] ro)))))
       (testing "a sequential step is not held to it"
         (is (empty? (sut/pipeline-problems
-                     (with-pipeline [(rev) (rev) {:agent :impl :prompt :p}] ro)))))
+                     (with-pipeline [(rev) (rev) {:agent :impl}] ro)))))
       (testing "a concurrent step cannot redirect"
         (is (contains? (problem-kinds
-                        (with-pipeline [{:agent :impl :prompt :p}
+                        (with-pipeline [{:agent :impl}
                                         (rev :verdict :f :redirect {:agent :impl}) (rev)] ro))
                        :concurrent-redirect))))))
 
@@ -324,8 +325,8 @@
                                                                (update :existing-trees disj "t0")))))))))
 
 (deftest stage-fingerprint-depends-on-everything-the-stage-uses
-  (let [steps [{:agent :a :prompt :p}]
-        base  {:timetable {:agents {:a {:harness :h :model "m"}} :harnesses {:h {:command "sh"}}}
+  (let [steps [{:agent :a}]
+        base  {:timetable {:agents {:a {:harness :h :prompt :p :model "m"}} :harnesses {:h {:command "sh"}}}
                :prompt-texts {:p {:text "P"}} :spec-sha256 "s"}
         fp    #(sut/stage-fingerprint % steps [0])]
     (is (= (fp base) (fp base)))

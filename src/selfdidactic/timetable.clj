@@ -25,6 +25,17 @@
   so a pipeline of command steps needs none of them."
   #{:pipelines})
 
+(def builtin
+  "Default harnesses, one per plugin. They are the base every timetable merges
+  onto and are read-only in the UI; define another harness for other options."
+  {:harnesses
+   {:hermes   {:command "hermes"   :model {:parameter "--model"} :skill {:parameter "--skill" :plural true}}
+    :opencode {:command "opencode" :model {:parameter "-m"} :extra-params ["--auto"]}
+    :kiro     {:command "kiro-cli" :model {:parameter "--model"}
+               :extra-params ["--trust-tools=fs_read,fs_write"]}}})
+
+(def builtin-harnesses (set (keys (:harnesses builtin))))
+
 (defn deep-merge
   "Calculate the merge of two values. Maps merge recursively; otherwise the
   later value wins (vectors are replaced, never concatenated; nil replaces)."
@@ -87,7 +98,7 @@
   (->> dirs
        (mapcat edn-files)
        (map load-fragment)
-       (apply merge-timetables)
+       (apply merge-timetables builtin)
        validate))
 
 (defn load-dir

@@ -5,9 +5,9 @@
 
 (def full
   {:harnesses {:hermes {:command "hermes"}}
-   :agents    {:dev {:harness :hermes :model "m" :skills [:acd]}}
+   :agents    {:dev {:harness :hermes :model "m" :prompt :p :skills [:acd]}}
    :prompts   {:p {:path "prompts/p.md"}}
-   :pipelines {:main {:steps [{:agent :dev :prompt :p}]}}})
+   :pipelines {:main {:steps [{:agent :dev}]}}})
 
 (defn problem-kinds [t] (set (map :problem (tt/problems t))))
 
@@ -75,7 +75,7 @@
            (tt/merge-timetables
             {:agents {:dev {:harness :hermes}}}
             (dissoc full :agents)
-            {:agents {:dev {:model "m" :skills [:acd]}}}))))
+            {:agents {:dev {:model "m" :prompt :p :skills [:acd]}}}))))
   (testing "a fragment alone need not be valid; only the merge is checked"
     (is (not (tt/valid? {:agents (:agents full)})))
     (is (tt/valid? (tt/merge-timetables {:agents (:agents full)}
@@ -92,8 +92,8 @@
     (.mkdirs branch)
     (spit (io/file shared "all.edn") (pr-str full))
     (testing "a missing or empty branch directory inherits the shared timetable"
-      (is (= full (tt/load-dirs [shared (io/file tmp "nope")])))
-      (is (= full (tt/load-dirs [shared branch]))))
+      (is (= (tt/merge-timetables tt/builtin full) (tt/load-dirs [shared (io/file tmp "nope")])))
+      (is (= (tt/merge-timetables tt/builtin full) (tt/load-dirs [shared branch]))))
     (testing "the branch directory overrides the shared one, key by key"
       (spit (io/file branch "o.edn") (pr-str {:agents {:dev {:model "other"}}}))
       (is (= "other" (get-in (tt/load-dirs [shared branch]) [:agents :dev :model])))

@@ -1,8 +1,20 @@
 (ns switchfield.ui.raw
-  (:require [reagent.core :as r]
+  (:require [cljs.pprint :as pp]
+            [cljs.reader :as reader]
+            [clojure.string :as str]
+            [reagent.core :as r]
             [switchfield.ui.state :as state]))
 
 (defonce selected (r/atom nil))
+
+(defn- pretty
+  "Pretty-printed text for display. Text with comments is left as written, since
+  printing would drop them; so is anything the reader can't parse."
+  [text]
+  (if (or (str/includes? text ";") (str/blank? text))
+    text
+    (try (str/trim (with-out-str (binding [pp/*print-right-margin* 80] (pp/pprint (reader/read-string text)))))
+         (catch :default _ text))))
 
 (defn raw [{:keys [fragments problems lock]}]
   (let [off? (= :running (:state lock))
@@ -19,7 +31,7 @@
         ;; keyed by text: re-seeds when the saved text changes, keeps typing on a rejected save
         ^{:key (str (:file sel) (hash (:text sel)))}
         [:textarea {:disabled off? :rows 24 :style {:width "100%" :font-family "monospace"}
-                    :default-value (:text sel) :ref #(reset! el %)}]
+                    :default-value (pretty (:text sel)) :ref #(reset! el %)}]
         [:div.row [:button {:disabled off?
                             :on-click #(state/post-view! "/api/save" {:file (:file sel) :text (.-value @el)})}
                    "Save"]]])

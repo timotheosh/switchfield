@@ -1,5 +1,6 @@
 (ns switchfield.ui.core
-  (:require [reagent.core :as r]
+  (:require [clojure.string :as str]
+            [reagent.core :as r]
             [reagent.dom.client :as rdc]
             [switchfield.ui.panels :as panels]
             [switchfield.ui.pipelines :as pipelines]
@@ -8,8 +9,8 @@
             [switchfield.ui.state :as state]
             [switchfield.ui.wizard :as wizard]))
 
-(def tabs [[:pipelines "Pipelines"] [:agents "Agents"] [:harnesses "Harnesses"]
-           [:prompts "Prompts"] [:skills "Skills"] [:raw "Raw EDN"]])
+(def tabs [[:pipelines "Pipelines"] [:agents "Agents"]
+           [:prompts "Prompts"] [:skills "Skills"] [:harnesses "Harnesses"] [:raw "Raw EDN"]])
 
 (def ^:private theme-key "switchfield-theme")
 
@@ -29,6 +30,21 @@
         [:option {:value "light"} "Light"]
         [:option {:value "dark"} "Dark"]]])))
 
+(defn- context-bar
+  "Says which working context the user occupies; the editor one is styled apart."
+  [{:keys [merged]} {:keys [tab mode pipeline draft]}]
+  (let [res (some-> (some #(when (= tab (first %)) (second %)) tabs) str/lower-case)
+        [cls text]
+        (cond
+          (and (= :pipelines tab) (= :wizard mode))
+          ["editing" (str "Editing pipeline " (let [n (:name draft)] (if (str/blank? (some-> n name)) "(new)" (name n)))
+                          " — changes go to a draft; shared resources are not modified here")]
+          (and (= :pipelines tab) pipeline (= :view mode)) ["view" (str "Viewing pipeline " (name pipeline) " (read-only)")]
+          (= :pipelines tab) ["view" "Pipelines"]
+          (= :raw tab) ["resource" "Raw EDN"]
+          :else ["resource" (str "Resource management: " res " — reusable definitions, independent of any pipeline")])]
+    [:div.context {:class cls :role "status"} text]))
+
 (defn app []
   (let [{:keys [view error tab]} @state/app
         lock (:state (:lock view))]
@@ -46,9 +62,10 @@
      (when view
        [:div
         [run/poller]
-        [:div.row
+        [:nav.tabs
          (for [[k label] tabs]
            ^{:key k} [:button {:disabled (= k tab) :on-click #(do (wizard/flush!) (swap! state/app assoc :tab k))} label])]
+        [context-bar view @state/app]
         (case tab
           :pipelines
           [pipelines/tab view]
