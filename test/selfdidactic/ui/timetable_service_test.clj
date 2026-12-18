@@ -147,3 +147,13 @@
     (is (= "x" (get-in r [:view :merged :agents :reviewer :writes])))
     (is (seq (get-in r [:view :problems])))
     (is (= before (snap)))))
+
+(deftest builtin-harnesses-are-defaults-and-read-only
+  (let [root (project) v (svc/view root "main")]
+    (is (= [:hermes :kiro :opencode] (:builtin v)))
+    (is (every? #(get-in v [:merged :harnesses %]) [:hermes :kiro :opencode]))
+    (doseq [op [{:op :assoc-in :path [:harnesses :kiro :command] :value "x"}
+                {:op :dissoc-in :path [:harnesses :hermes]}]]
+      (is (re-find #"read-only" (:error (svc/apply-ops! root "main" [op])))))
+    (is (re-find #"read-only" (:error (svc/create-override! root "main" [:harnesses :kiro]))))
+    (is (nil? (:error (svc/apply-ops! root "main" [{:op :assoc-in :path [:harnesses :mine] :value {:command "m"}}]))))))

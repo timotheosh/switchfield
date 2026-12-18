@@ -39,7 +39,7 @@
    (when log [:span " " [:button {:on-click #(state/show-log! log)} "log"]])])
 
 (defn- node [{:keys [editable? ops]} steps i problems back rs]
-  (let [{:keys [prompt] :as step} (nth steps i)
+  (let [step (nth steps i)
         {:keys [move concurrent]} ops
         conc? (boolean (:concurrent step))
         move! (fn [from to] (when (and from (not= from to)) (move from to)))]
@@ -53,7 +53,7 @@
         [:span.handle {:draggable true :title "Drag to reorder" :aria-hidden true
                        :on-drag-start #(do (.setData (.-dataTransfer %) "text/plain" (str i)) (reset! dragging i))
                        :on-drag-end #(reset! dragging nil)} "⠿ "])
-      [:b (str "#" i " ")] (step-label step) " " (when prompt [:span.muted (pr-str prompt)])
+      [:b (str "#" i " ")] (step-label step)
       (when back [:span.back (str " ↩ back to #" back)])]
      (when rs [run-badge rs])
      (for [[k pr] (map-indexed vector problems)]

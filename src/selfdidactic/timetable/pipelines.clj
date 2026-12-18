@@ -3,7 +3,7 @@
 
 (s/def ::agent keyword?)
 
-;; Open: the step DSL (:prompt, :callback, :thread, ...) is not validated here.
+;; Open: the step DSL (:callback, :thread, ...) is not validated here.
 (s/def ::command map?)
 
 ;; An agent step has :agent; a command step has :command instead. The command's

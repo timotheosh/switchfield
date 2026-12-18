@@ -6,21 +6,16 @@
   ;; findings in its prompt) and replays forward, at most :max times (default
   ;; 2) before the run ends with exit 5.
   {:steps
-   [{:agent :test-writer
-     :prompt :test-writer}
+   [{:agent :test-writer}
 
-    {:agent :implementer
-     :prompt :implementer}
+    {:agent :implementer}
 
     {:agent :reviewer
-     :prompt :correctness-review
      :verdict :findings
      :redirect {:agent :implementer}}
 
-    {:agent :reviewer
-     :prompt :maintainability-review
+    {:agent :maintainability-reviewer
      :verdict :findings
      :redirect {:agent :implementer :max 1}}
 
-    {:agent :flow-diagrammer
-     :prompt :flow-diagrammer}]}}}
+    {:agent :flow-diagrammer}]}}}

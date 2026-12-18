@@ -54,8 +54,9 @@
 
 (defn- view* [frags]
   (let [frags (map parse frags)
-        merged (apply timetable/merge-timetables (keep :data frags))]
+        merged (apply timetable/merge-timetables timetable/builtin (keep :data frags))]
     {:merged    merged
+     :builtin   (vec (sort timetable/builtin-harnesses))
      :problems  (vec (timetable/problems merged))
      :fragments (mapv #(select-keys % [:file :dir :text :error]) frags)
      :pipeline-problems
@@ -113,14 +114,19 @@
                                       (assoc frag :text text)))})))
 
 (defn- run-ops
-  "Fold ops over the fragments: {:frags :files} or {:error}."
+  "Fold ops over the fragments: {:frags :files} or {:error}. Ops on a built-in
+  harness are refused."
   [root branch ops]
-  (reduce (fn [{:keys [frags files]} op]
+  (if-let [op (first (filter #(and (= :harnesses (first (:path %)))
+                                   (timetable/builtin-harnesses (second (:path %))))
+                             ops))]
+    {:error (str "built-in harness " (name (second (:path op))) " is read-only")}
+    (reduce (fn [{:keys [frags files]} op]
             (let [r (apply-op-to frags op)]
               (if (:error r)
                 (reduced r)
                 {:frags (:frags r) :files (conj files (:file r))})))
-          {:frags (fragment-files root branch) :files #{}} ops))
+          {:frags (fragment-files root branch) :files #{}} ops)))
 
 (defn apply-ops!
   "Apply ops in order to the fragment that owns each path; write only if all apply."
@@ -166,6 +172,8 @@
         (when (some? value)
           (fragments/apply-op (:text frag) {:op :assoc-in :path item :value value}))]
     (cond
+      (and (= :harnesses root-key) (timetable/builtin-harnesses name))
+      {:error (str "built-in harness " (clojure.core/name name) " is read-only")}
       (nil? value) {:error (str "no such item " item)}
       unsupported {:error unsupported}
       :else (let [frags (order (conj (vec (remove #(= file (:file %)) frags))

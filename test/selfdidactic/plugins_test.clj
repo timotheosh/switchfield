@@ -36,17 +36,17 @@
                           (sut/exit-reasons {} {})))))
 
 (deftest step-commands-derive-native-profiles-from-the-agent
-  (let [agent {:model "m" :description "Reviews code" :system-prompt "Review carefully."}
+  (let [agent {:model "m" :description "Reviews code"}
         profile #(-> (sut/step-command! {:plugin %} harness :reviewer agent "Task")
                      :agent-profile)]
     (is (= {:directory [".opencode" "agents"] :suffix ".md" :id "switchfield-reviewer"
             :contents (str "---\nmode: primary\ndescription: \"Reviews code\""
-                           "\nmodel: \"m\"\n---\nReview carefully.\n")}
+                           "\nmodel: \"m\"\n---\n")}
            (profile "opencode")))
     (let [{:keys [directory suffix contents]} (profile "kiro")]
       (is (= [".kiro" "agents"] directory))
       (is (= ".json" suffix))
-      (is (= {:model "m" :description "Reviews code" :prompt "Review carefully."}
+      (is (= {:model "m" :description "Reviews code" :prompt ""}
              (json/read-str contents :key-fn keyword))))
     (doseq [extra [["--agent" "custom"] ["--agent=custom"]]]
       (is (= {:argv (into ["opencode" "run" "-m" "m"] extra) :stdin "Task"}

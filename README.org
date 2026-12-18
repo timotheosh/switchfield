@@ -159,7 +159,7 @@ key such as =:agent= is reported:
 | Root         | Required | Contents                                          |
 |--------------+----------+---------------------------------------------------|
 | =:harnesses= | no       | name → ={:command string ...}= (extra keys allowed) |
-| =:agents=    | no       | name → ={:harness kw :model string ...}= (=:skills=, =:writes=, ... below) |
+| =:agents=    | no       | name → ={:harness kw :model string :prompt kw ...}= (=:skills=, =:writes=, ... below) |
 | =:prompts=   | no       | name → ={:path string}=                             |
 | =:pipelines= | yes      | name → ={:steps [{:agent kw ...} or {:command {:args [...]} ...} ...]}=, at least one step |
 | =:skills=    | no       | name → ={:path string}=                             |
@@ -170,7 +170,7 @@ timetable lacks is reported per pipeline (=:unknown-agent=, =:unknown-harness=,
 =:unknown-prompt=) before it runs.
 
 Validation is structural only: references between sections (an agent's
-harness, a step's prompt) are not checked. A failure throws =ex-info= whose
+harness, its prompt) are not checked. A failure throws =ex-info= whose
 data lists the =:problems=.
 
 ** Running a pipeline
@@ -221,8 +221,8 @@ Adjacent agent steps marked =:concurrent true= run at the same time; the run
 goes on when all of them have finished:
 
 #+begin_src clojure
-{:agent :reviewer :prompt :correctness-review :concurrent true}
-{:agent :reviewer :prompt :maintainability-review :concurrent true}
+{:agent :correctness-reviewer :concurrent true}
+{:agent :maintainability-reviewer :concurrent true}
 #+end_src
 
 Concurrent agents share one working tree, so a change cannot be attributed to
@@ -243,7 +243,7 @@ that targets a concurrent step replays the whole group.
 A step can send the run back to an earlier agent:
 
 #+begin_src clojure
-{:agent :reviewer :prompt :correctness-review
+{:agent :reviewer
  :verdict :findings            ; agent steps: key read from its ```edn output block
  :redirect {:agent :test-writer
             :verdict not-empty? ; optional; also =some?=
@@ -483,9 +483,9 @@ $ java -jar /path/to/switchfield/target/net.clojars.selfdidactic/switchfield-0.1
   they belong to, run status, Run/Resume/Restart and the item buttons (Delete,
   Create/Remove branch override).
 - *Edit pipeline* and *New pipeline* open a wizard that works on a draft:
-  (1) name (new pipelines only), (2) steps: add an agent step (agent and
-  optional prompt) or a command step (one argument per line), remove, reorder
-  with ↑/↓, edit the agent, prompt, verdict or command arguments, (3)
+  (1) name (new pipelines only), (2) steps: add an agent step (the agent
+  carries its prompt) or a command step (one argument per line), remove, reorder
+  with ↑/↓, edit the agent, verdict or command arguments, (3)
   concurrent groups and redirects on the canvas (drag a node by its handle ⠿
   or use ↑/↓ to reorder), (4) review: the draft's validation problems, the
   fragment file Save will write, the resulting pipeline EDN, and a warning

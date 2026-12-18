@@ -91,7 +91,8 @@
   the last directory that has the file wins."
   [dirs timetable pipeline-name]
   (into {}
-        (for [p (distinct (keep :prompt (get-in timetable [:pipelines pipeline-name :steps])))
+        (for [p (distinct (keep #(get-in timetable [:agents (:agent %) :prompt])
+                                (get-in timetable [:pipelines pipeline-name :steps])))
               :let [path (get-in timetable [:prompts p :path])] :when path
               :let [f (or (->> dirs (map #(io/file % path)) (filter #(.isFile %)) last)
                           (io/file (last dirs) path))]]
