@@ -107,8 +107,8 @@
     [:span
      [:select {:disabled off? :value (some-> v name (or "")) :aria-label "Prompt"
                :on-change #(let [x (.. % -target -value)]
-                             (if (= "+new" x) (reset! creating-prompt {:root root :nm nm}) (put! (keyword x))))}
-      (when (nil? v) [:option {:value "" :disabled true} "Select a prompt…"])
+                             (cond (= "+new" x) (reset! creating-prompt {:root root :nm nm}) (seq x) (put! (keyword x))))}
+      (when (nil? v) [:option {:value ""} "Select a prompt…"])
       (for [o (distinct (concat (sort (keys (:prompts merged))) (some-> v vector)))]
         ^{:key o} [:option {:value (name o)} (name o)])
       [:option {:value "+new"} "＋ Create new prompt…"]]

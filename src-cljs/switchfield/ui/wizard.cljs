@@ -235,6 +235,25 @@
          [:option {:value ""} "No redirect"]
          (for [j targets :let [a (name (:agent (nth steps j)))]]
            ^{:key j} [:option {:value a} (str (names j) " (step " (inc j) ")")])]]
+       (when (and cur (not (contains? (nth steps i) :command)))
+         (let [verdict (:verdict (nth steps i))]
+           [:label.f [:span "Verdict key"]
+            ^{:key (pr-str i verdict)}
+            [:input {:type "text" :disabled off? :default-value (some-> verdict name)
+                     :placeholder "output key to check, e.g. findings"
+                     :on-blur #(let [v (str/replace (str/trim (.. % -target -value)) #"^:" "")
+                                     k (when-not (str/blank? v) (keyword v))]
+                                 (when (and k (not= k verdict)) (change! model/draft-set-step-field i :verdict k)))}]]))
+       (when cur
+         [:div.f [:span "Redirect when the verdict"]
+          [:span
+           (for [[sym label] [['not-empty? "is not empty (e.g. has findings)"] ['some? "exists (is not nil)"]]
+                 :let [cur-sym (get cur :verdict 'not-empty?)]]
+             ^{:key sym}
+             [:label [:input {:type "radio" :name (str "redirect-fn-" i) :disabled off?
+                              :checked (= sym cur-sym)
+                              :on-change #(change! model/draft-set-redirect-fn i sym)}]
+              " " label " "])]])
        (when cur
          [:label.f [:span "Max redirects"]
           ^{:key (pr-str i mx)}
@@ -270,30 +289,22 @@
       [:div.row [:button.primary {:on-click #(reset! editing? false)} "Done"]]]]))
 
 (defn- step-row
-  "The editor of one step: its name, Edit and Remove, then verdict and redirect."
+  "The editor of one step: its name, Edit and Remove, then its redirect."
   [view steps i title off?]
-  (let [{:keys [agent verdict] :as step} (nth steps i)
-        put! #(change! model/draft-set-step-field i %1 %2)]
+  (let [step (nth steps i)]
     [:div.node
      [:div.row
       [:b title]
       [:button {:disabled off? :on-click #(reset! editing? true)} "Edit"]
       [:button {:disabled off? :aria-label "Remove step" :on-click #(change! model/draft-remove-step i)} "Remove"]]
-     (when-not (contains? step :command)
-       [:label.f [:span "Verdict"]
-        ^{:key (pr-str i verdict)}
-        [:input {:type "text" :disabled off? :placeholder "e.g. findings" :default-value (some-> verdict name)
-                 :on-blur #(let [v (str/replace (str/trim (.. % -target -value)) #"^:" "")
-                                 k (when-not (str/blank? v) (keyword v))]
-                             (when (not= k verdict) (put! :verdict k)))}]])
      [redirect-row steps i off?]
      (when @editing? [edit-dialog view steps i off?])]))
 
 (defn- add-step-form
   "Shown only after Add step is pressed; mounting it fresh clears every field."
-  [merged off?]
-  (let [agent (r/atom nil) cmd (r/atom "") kind (r/atom :agent)]
-    (fn [merged off?]
+  [merged steps off?]
+  (let [agent (r/atom nil) redirect (r/atom nil) cmd (r/atom "") kind (r/atom :agent)]
+    (fn [merged steps off?]
       (let [add! (fn [step]
                    (let [n (count (get-in @state/app [:draft :value :steps]))]
                      (change! model/draft-add-step step)
@@ -308,25 +319,34 @@
          (if (= :agent @kind)
            [:<>
             [opt-select "Agent" @agent (keys (:agents merged)) #(reset! agent %) off? "Select an agent…"
-             #(create! :agents (fn [nm] (reset! agent nm)))]]
+             #(create! :agents (fn [nm] (reset! agent nm)))]
+            (let [names   (flow/step-names steps)
+                  targets (sort (vals (into {} (for [[j st] (map-indexed vector steps) :when (:agent st)] [(:agent st) j]))))]
+              (when (seq targets)
+                [:label.f [:span "Redirect to"]
+                 [:select {:disabled off? :value (or @redirect "")
+                           :on-change #(reset! redirect (not-empty (.. % -target -value)))}
+                  [:option {:value ""} "No redirect"]
+                  (for [j targets :let [a (name (:agent (nth steps j)))]]
+                    ^{:key j} [:option {:value a} (str (names j) " (step " (inc j) ")")])]]))]
            [:label.f [:span "Command"]
             [:input {:type "text" :disabled off? :placeholder "e.g. mvn test -q" :auto-focus true
                      :value @cmd :on-change #(reset! cmd (.. % -target -value))}]])
          [:div.row
           (if (= :agent @kind)
             [:button.primary {:disabled (boolean (or off? (nil? @agent)))
-                              :on-click #(add! {:agent @agent})}
-             "Add step"]
+                              :on-click #(add! (cond-> {:agent @agent} @redirect (assoc :redirect {:agent (keyword @redirect)})))}
+             "Save"]
             [:button.primary {:disabled (boolean (or off? (empty? (split-args @cmd))))
                               :on-click #(add! {:command {:args (split-args @cmd)}})}
-             "Add step"])
+             "Save"])
           [:button {:on-click #(reset! adding? false)} "Cancel"]]]))))
 
 (defn- steps-step [view steps d off?]
   (let [i (sel-index d) merged (:merged view)]
     [:div
      (cond
-       @adding? [add-step-form merged off?]
+       @adding? [add-step-form merged steps off?]
        (nil? i) [:div.muted "No steps yet. Use Add step to create the first one."]
        :else ^{:key i} [step-row view steps i (nth (flow/step-names steps) i) off?])]))
 
