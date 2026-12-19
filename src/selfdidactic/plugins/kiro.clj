@@ -31,10 +31,10 @@
                       (:extra-params harness)))
    :stdin prompt})
 
-(defn agent-profile [agent-id {:keys [model description system-prompt]}]
+(defn agent-profile [agent-id {:keys [model description]}]
   {:directory [".kiro" "agents"]
    :suffix ".json"
    :contents (json/write-str
               {:model model
                :description (or description (str "Switchfield agent " agent-id))
-               :prompt (or system-prompt "")})})
+               :prompt ""})})

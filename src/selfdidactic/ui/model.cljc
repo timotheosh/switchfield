@@ -168,8 +168,18 @@
   [draft i agent]
   (let [a (if (string? agent) (not-empty (clojure.string/trim agent)) agent)]
     (if a
-      (update-in draft [:steps i :redirect] assoc :agent (keyword a))
+      (-> draft
+          (update-in [:steps i :redirect] assoc :agent (keyword a))
+          ;; an agent step's redirect needs a verdict key to check; findings is the usual one
+          (update-in [:steps i] #(if (or (:verdict %) (:command %)) % (assoc % :verdict :findings))))
       (update-in draft [:steps i] dissoc :redirect))))
+
+(defn draft-set-redirect-fn
+  "The predicate that decides whether the redirect fires: not-empty? (the default,
+  stored as no key) or some?."
+  [draft i sym]
+  (update-in draft [:steps i :redirect]
+             #(if (or (nil? sym) (= 'not-empty? sym)) (dissoc % :verdict) (assoc % :verdict sym))))
 
 (defn draft-set-redirect-max [draft i n]
   (update-in draft [:steps i :redirect] #(if (nil? n) (dissoc % :max) (assoc % :max n))))

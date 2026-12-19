@@ -46,11 +46,11 @@
   (remove #(str/starts-with? % ".switchfield/")
           (git/changed-paths root before (git/snapshot root))))
 
-(def step-tw {:agent :tw :prompt :p})
-(def step-impl {:agent :impl :prompt :p})
+(def step-tw {:agent :tw})
+(def step-impl {:agent :impl})
 
 (defn- script-agent [script & {:as more}]
-  (merge {:harness :fake :model script :writes ["src/"]} more))
+  (merge {:harness :fake :prompt :p :model script :writes ["src/"]} more))
 
 (deftest clean-run
   (let [env (setup!)
@@ -67,7 +67,7 @@
 
 (deftest problems-stop-everything-before-any-process
   (let [env (setup!)
-        r   (run-it! env {:impl (script-agent "echo ran > src/ran")} [{:agent :ghost :prompt :p}])]
+        r   (run-it! env {:impl (script-agent "echo ran > src/ran")} [{:agent :ghost}])]
     (is (= :problems (:status r)))
     (is (not (.exists (io/file (:root env) "src/ran"))))
     (is (not (.exists (io/file (:dir env) "runs"))))))
@@ -196,7 +196,8 @@
   (let [tmp (.toFile (java.nio.file.Files/createTempDirectory "rp" (make-array java.nio.file.attribute.FileAttribute 0)))
         shared (io/file tmp "shared") branch (io/file tmp "branch")
         tt {:prompts {:a {:path "a.md"} :b {:path "b.md"} :c {:path "c.md"}}
-            :pipelines {:p {:steps [{:agent :x :prompt :a} {:agent :x :prompt :b} {:agent :x :prompt :c}]}}}]
+            :agents {:xa {:prompt :a} :xb {:prompt :b} :xc {:prompt :c}}
+            :pipelines {:p {:steps [{:agent :xa} {:agent :xb} {:agent :xc}]}}}]
     (.mkdirs shared) (.mkdirs branch)
     (spit (io/file shared "a.md") "shared-a")
     (spit (io/file shared "b.md") "shared-b")
@@ -461,7 +462,7 @@
   (run-it! env {} [step-impl]
            {:config {:plugin plugin}
             :timetable {:harnesses {:fake {:command plugin :model {:parameter "-m"}}}
-                        :agents {:impl (script-agent "m" :system-prompt prompt
+                        :agents {:impl (script-agent "m" :description prompt
                                                      :max-violation-retries 0)}
                         :prompts {:p {:path "p.md"}}
                         :pipelines {:dev {:steps [step-impl]}}}}))
@@ -559,7 +560,7 @@
     (testing "an agent verdict from its edn output redirects"
       (let [rev (script-agent "cat >/dev/null; printf '```edn\\n{:findings [1]}\\n```\\n'" :writes ["docs/"])
             r   (run-it! (setup!) {:impl impl :rev rev}
-                         [step-impl {:agent :rev :prompt :p :verdict :findings
+                         [step-impl {:agent :rev :verdict :findings
                                      :redirect {:agent :impl :max 1}}])]
         (is (= :review-failed (:status r)))))
     (testing "without :redirect a failing command still fails the step"
@@ -613,26 +614,26 @@
 (deftest concurrent-agents-run-at-the-same-time
   (let [d (temp-dir)
         r (run-it! (setup!) {:a (rendezvous-agent d "a" "b") :b (rendezvous-agent d "b" "a")}
-                   [{:agent :a :prompt :p :concurrent true}
-                    {:agent :b :prompt :p :concurrent true}])]
+                   [{:agent :a :concurrent true}
+                    {:agent :b :concurrent true}])]
     (is (= :success (:status r)))
     (is (= [0 1] (map :step (attempts r))) "one attempt entry per member, in order")))
 
 (deftest concurrent-agents-that-write-are-rejected
   (let [env (setup!)
         r   (run-it! env {:w (script-agent "true")}
-                     [{:agent :w :prompt :p :concurrent true}
-                      {:agent :w :prompt :p :concurrent true}])]
+                     [{:agent :w :concurrent true}
+                      {:agent :w :concurrent true}])]
     (is (= [:concurrent-writes :concurrent-writes] (problem-kinds r)))
     (is (not (.exists (io/file (:root env) ".switchfield/main/runs"))) "nothing ran")))
 
 (deftest a-write-by-a-concurrent-agent-rolls-the-whole-group-back
   (let [env (setup!)
-        ro  {:harness :fake :writes [] :max-violation-retries 0}
+        ro  {:harness :fake :prompt :p :writes [] :max-violation-retries 0}
         r   (run-it! env {:bad  (assoc ro :model "cat >/dev/null; mkdir -p src; echo x > src/x.clj")
                           :good (assoc ro :model "cat >/dev/null; true")}
-                     [{:agent :bad :prompt :p :concurrent true}
-                      {:agent :good :prompt :p :concurrent true}])]
+                     [{:agent :bad :concurrent true}
+                      {:agent :good :concurrent true}])]
     (is (= :violations (:status r)))
     (is (not (.exists (io/file (:root env) "src/x.clj"))) "rolled back")
     (testing "no write can be attributed, so every member carries the violation"
@@ -644,7 +645,7 @@
 ;; Datalevin owns execution state, git owns the work products: an unfinished run
 ;; is resumed after its state has been checked against the worktree.
 
-(def three-steps [{:agent :a :prompt :p} {:agent :b :prompt :p} {:agent :c :prompt :p}])
+(def three-steps [{:agent :a} {:agent :b} {:agent :c}])
 
 (defn- three-agents
   "Stages a and b write a file each; c runs `c-script`."

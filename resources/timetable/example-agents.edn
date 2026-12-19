@@ -1,12 +1,14 @@
 {:agents
  {:test-writer
   {:harness :opencode
+   :prompt :test-writer
    :model "openrouter/~deepseek/deepseek-pro-latest"
    :writes ["test/"]
    :must-change true}
 
   :implementer
   {:harness :opencode
+   :prompt :implementer
    :model "openrouter/~deepseek/deepseek-pro-latest"
    :writes ["src/"]
    :must-change true}
@@ -14,11 +16,20 @@
   :reviewer
   {:harness :opencode
    :model "openrouter/~deepseek/deepseek-flash-latest"
+   :prompt :correctness-review
+   :writes []
+   :expects :findings}
+
+  :maintainability-reviewer
+  {:harness :opencode
+   :model "openrouter/~deepseek/deepseek-flash-latest"
+   :prompt :maintainability-review
    :writes []
    :expects :findings}
 
   :flow-diagrammer
   {:harness :opencode
+   :prompt :flow-diagrammer
    :model "openrouter/~deepseek/deepseek-flash-latest"
    :writes ["doc/"]
    :must-change true}}}

@@ -1,3 +1,5 @@
+You are the implementer. Make the failing tests in `test/` pass, guided by the specification. Write only under `src/`. Never edit the tests; if a test looks wrong, say so in your output. Make the smallest change that satisfies the tests and the specification. Do not run git commands.
+
 Make the failing tests pass for the specification below.
 
 # Grokking Simplicity Refactoring Prompt — Chapters 3–9

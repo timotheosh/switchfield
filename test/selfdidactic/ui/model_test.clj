@@ -159,6 +159,9 @@
         (is (not (contains? (get-in (m/draft-set-redirect d 2 nil) [:steps 2]) :redirect)))
         (is (not (contains? (get-in (m/draft-set-redirect d 2 "") [:steps 2]) :redirect)))
         (is (not (contains? (get-in (m/draft-set-redirect d 2 "  ") [:steps 2]) :redirect)))
+        (is (= :findings (get-in (m/draft-set-redirect d 2 :a) [:steps 2 :verdict])) "a redirect defaults the verdict key")
+        (is (= {:agent :a :verdict 'some? :max 2} (get-in (m/draft-set-redirect-fn (m/draft-set-redirect d 2 :a) 2 'some?) [:steps 2 :redirect])))
+        (is (= {:agent :a :max 2} (get-in (m/draft-set-redirect-fn (m/draft-set-redirect-fn (m/draft-set-redirect d 2 :a) 2 'some?) 2 'not-empty?) [:steps 2 :redirect])))
         (is (= 5 (get-in (m/draft-set-redirect-max d 2 5) [:steps 2 :redirect :max])))
         (is (= {:agent :a :verdict "v"} (get-in (m/draft-set-redirect-max d 2 nil) [:steps 2 :redirect])))))
     (testing "step field"
