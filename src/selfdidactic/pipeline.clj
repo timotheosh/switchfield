@@ -74,15 +74,12 @@
 (defn concurrent-problems
   "Calculate the problems of a :concurrent step. Concurrent agents share one
   working tree, so a change cannot be attributed to one of them: none may
-  write. A redirect would have to replay the whole group."
+  write. Redirects targeting a member replay the whole group."
   [timetable i step]
   (when (:concurrent step)
     (let [writes (get-in timetable [:agents (:agent step) :writes])]
-      (concat
-       (when (seq writes)
-         [{:problem :concurrent-writes :step i :agent (:agent step) :writes writes}])
-       (when (contains? step :redirect)
-         [{:problem :concurrent-redirect :step i}])))))
+      (when (seq writes)
+        [{:problem :concurrent-writes :step i :agent (:agent step) :writes writes}]))))
 
 ;; -- Branch directory ---------------------------------------------------
 
@@ -199,9 +196,9 @@
 
 (defn render-context
   "Calculate the prompt section for a step's context, or nil when empty. The
-  context carries the violations of a rejected attempt and/or the verdict
-  that redirected the run back to this step."
-  [{:keys [violations writes verdict from]}]
+  context carries violations of a rejected attempt and review findings attached
+  to this interval, with their source reviewers."
+  [{:keys [violations writes verdict from findings]}]
   (let [rolled-back
         (when (seq violations)
           (str "## Previous attempt rolled back\n\n"
@@ -218,8 +215,17 @@
         (when (some? verdict)
           (str "## Verdict from " (pr-str from) "\n\n"
                "A later step rejected the work and sent the run back to you. "
-               "Address this verdict:\n\n" (pr-str verdict)))]
-    (not-empty (str/join "\n\n" (remove nil? [rolled-back redirected])))))
+               "Address this verdict:\n\n" (pr-str verdict)))
+        feedback
+        (when (seq findings)
+          (str "## Pending review findings\n\n"
+               "Earlier repairs may have changed the work. Check whether each finding still applies.\n\n"
+               (str/join "\n\n"
+                         (map (fn [{:keys [from source value]}]
+                                (str "### Verdict from " (pr-str from)
+                                     " (review interval " source ")\n\n" (pr-str value)))
+                              findings))))]
+    (not-empty (str/join "\n\n" (remove nil? [rolled-back redirected feedback])))))
 
 (defn compose-prompt
   "Calculate the prompt text for one step attempt."

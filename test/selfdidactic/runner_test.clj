@@ -668,6 +668,144 @@
   [r]
   (->> (latest-invocation r) (filter #(= :attempt (:entry %))) (map :step) distinct))
 
+(defn- review-agent [marker finding]
+  (script-agent
+   (str "cat >/dev/null; if [ -f " marker " ]; then "
+        "printf '```edn\\n{:findings []}\\n```\\n'; else "
+        "printf '```edn\\n{:findings [\"" finding "\"]}\\n```\\n'; fi")
+   :writes []))
+
+(defn- feedback-pipeline [mixed?]
+  {:agents {:tw (script-agent
+                 "input=$(cat); if printf '%s' \"$input\" | grep -q SECOND-ISSUE; then touch test/fixed; fi; true"
+                 :writes ["test/"])
+            :impl (script-agent
+                   (str "input=$(cat); if printf '%s' \"$input\" | grep -q IMPL-ISSUE; then touch src/first; fi; "
+                        "if printf '%s' \"$input\" | grep -q SECOND-ISSUE; then touch src/second; fi; true"))
+            :r1 (review-agent "src/first" "IMPL-ISSUE")
+            :r2 (review-agent (if mixed? "test/fixed" "src/second") "SECOND-ISSUE")}
+   :steps [{:agent :tw} step-impl
+           {:agent :r1 :concurrent true :verdict :findings :redirect {:agent :impl :max 1}}
+           {:agent :r2 :concurrent true :verdict :findings
+            :redirect {:agent (if mixed? :tw :impl) :max 1}}]})
+
+(deftest concurrent-feedback-reaches-each-target-and-redirects-once
+  (doseq [mixed? [false true]]
+    (let [env (setup!) {:keys [agents steps]} (feedback-pipeline mixed?)
+          r (run-it! env agents steps)
+          at (vec (attempts r))
+          saved (last (state/runs (:dir env)))
+          redirected-impl (first (filter #(and (= 1 (:step %))
+                                               (str/includes? (:stdin %) "IMPL-ISSUE")) at))]
+      (is (= :success (:status r)))
+      (is (= (if mixed? [0 1 2 3 0 1 2 3] [0 1 2 3 1 2 3]) (mapv :step at)))
+      (is (= {2 1 3 1} (get-in saved [:cursor :redirects])))
+      (is (empty? (:feedback saved)))
+      (is (str/includes? (:stdin redirected-impl) ":r1"))
+      (if mixed?
+        (let [tw (nth at 4)]
+          (is (str/includes? (:stdin tw) "SECOND-ISSUE"))
+          (is (not (str/includes? (:stdin tw) "IMPL-ISSUE"))))
+        (is (str/includes? (:stdin redirected-impl) ":r2")))
+      (is (= (not mixed?) (str/includes? (:stdin redirected-impl) "SECOND-ISSUE")))
+      (is (every? #(= :succeeded (:interval/status %)) (:intervals saved))))))
+
+(deftest concurrent-failure-preserves-results-without-a-partial-redirect
+  (let [env (setup!) {:keys [agents steps]} (feedback-pipeline true)
+        agents (assoc-in agents [:r2 :model] "cat >/dev/null; exit 3")
+        r (run-it! env agents steps)
+        saved (state/unfinished-run (:dir env))]
+    (is (= :step-failed (:status r)))
+    (is (= [0 1 2 3] (mapv :step (attempts r))))
+    (is (not-any? #(= :redirect (:entry %)) (entries r)))
+    (is (= ["IMPL-ISSUE"] (mapv :value (:feedback saved))))
+    (is (= [:succeeded :failed] (mapv :interval/status (take-last 2 (:intervals saved)))))
+    (testing "resume retains the existing whole-group replay boundary"
+      (let [r2 (run-it! env (:agents (feedback-pipeline true)) steps)]
+        (is (= :success (:status r2)))
+        (is (= [2 3 0 1 2 3]
+               (mapv :step (filter #(= :attempt (:entry %)) (latest-invocation r2)))))))))
+
+(deftest every-reporting-reviewer-can-exhaust-its-own-limit
+  (let [env (setup!) {:keys [agents steps]} (feedback-pipeline false)
+        agents (assoc agents :r1 (review-agent "never-exists" "IMPL-ISSUE")
+                             :r2 (review-agent "never-exists" "SECOND-ISSUE"))
+        steps (assoc-in steps [2 :redirect :max] 3)
+        r (run-it! env agents steps)
+        saved (state/unfinished-run (:dir env))]
+    (is (= :review-failed (:status r)))
+    (is (= 3 (:step r)) "the later reporting reviewer exhausted its allowance")
+    (is (= {2 1 3 1} (get-in saved [:cursor :redirects])))
+    (is (= ["IMPL-ISSUE" "SECOND-ISSUE"] (mapv :value (:feedback saved))))))
+
+(deftest feedback-is-attached-durably-before-launch-and-survives-failed-retries
+  (let [env (setup!) {:keys [agents steps]} (feedback-pipeline false)
+        launch harness/start
+        fail? (atom true)
+        received (atom [])
+        r (with-redefs [harness/start
+                        (fn [argv dir & [opts]]
+                          (if (str/includes? (or (:stdin opts) "") "## Pending review findings")
+                            (let [interval (last (:intervals (state/unfinished-run (:dir env))))]
+                              (is (= :open (:interval/status interval)))
+                              (is (= ["IMPL-ISSUE" "SECOND-ISSUE"]
+                                     (mapv :value (:interval/findings interval))))
+                              (swap! received conj (:interval/findings interval))
+                              (if @fail?
+                                {:process :crashed :exit-code 3 :out "" :err ""}
+                                (launch argv dir opts)))
+                            (launch argv dir opts)))]
+            (run-it! env agents steps))]
+    (is (= :step-failed (:status r)))
+    (let [failed (state/unfinished-run (:dir env))
+          failed-interval (last (:intervals failed))]
+      (is (= :failed (:interval/status failed-interval)))
+      (is (= (first @received) (:feedback failed)))
+      (reset! fail? false)
+      (let [r2 (run-it! env agents steps)
+            saved (last (state/runs (:dir env)))
+            retry (first (filter #(> (:db/id %) (:db/id failed-interval)) (:intervals saved)))]
+        (is (= :success (:status r2)))
+        (is (= (:interval/findings failed-interval) (:interval/findings retry)))
+        (is (empty? (:feedback saved)))))))
+
+(deftest checkpoint-replay-restores-findings-acknowledged-after-the-checkpoint
+  (let [env (setup!) {:keys [agents steps]} (feedback-pipeline false)
+        commit state/record-stage!]
+    (is (thrown-with-msg?
+         clojure.lang.ExceptionInfo #"interrupted before stage commit"
+         (with-redefs [state/record-stage!
+                       (fn [dir eid stage cursor]
+                         (if (seq (get-in stage [:entering :feedback]))
+                           (throw (ex-info "interrupted before stage commit" {}))
+                           (commit dir eid stage cursor)))]
+           (run-it! env agents steps))))
+    (let [interrupted (state/unfinished-run (:dir env))
+          pending (get-in interrupted [:cursor :feedback])]
+      (is (= 2 (count pending)))
+      (is (empty? (:feedback interrupted)) "interval saved success before group checkpoint")
+      (let [r (run-it! env agents steps)
+            saved (last (state/runs (:dir env)))
+            replay (first (filter #(= :attempt (:entry %)) (latest-invocation r)))]
+        (is (= :success (:status r)))
+        (is (= 1 (:step replay)))
+        (is (every? #(str/includes? (:stdin replay) %) ["IMPL-ISSUE" "SECOND-ISSUE"]))
+        (is (empty? (:feedback saved)))
+        (is (= 2 (count (filter #(= pending (:interval/findings %)) (:intervals saved)))))))))
+
+(deftest interval-opening-failure-prevents-agent-launch
+  (let [env (setup!)
+        launched? (atom false)]
+    (is (thrown-with-msg?
+         clojure.lang.ExceptionInfo #"interval transaction failed"
+         (with-redefs [state/open-interval! (fn [& _] (throw (ex-info "interval transaction failed" {})))
+                       harness/start (let [start harness/start]
+                                       (fn [argv dir & [opts]]
+                                         (when (:stdin opts) (reset! launched? true))
+                                         (start argv dir opts)))]
+           (run-it! env {:impl (script-agent "cat >/dev/null")} [step-impl]))))
+    (is (false? @launched?))))
+
 (defn- resume-run [env agents & [extra]]
   (run-it! env agents three-steps (merge {:worktree? true} extra)))
 

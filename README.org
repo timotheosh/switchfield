@@ -221,8 +221,10 @@ Adjacent agent steps marked =:concurrent true= run at the same time; the run
 goes on when all of them have finished:
 
 #+begin_src clojure
-{:agent :correctness-reviewer :concurrent true}
-{:agent :maintainability-reviewer :concurrent true}
+{:agent :correctness-reviewer :concurrent true
+ :verdict :findings :redirect {:agent :implementer}}
+{:agent :maintainability-reviewer :concurrent true
+ :verdict :findings :redirect {:agent :implementer}}
 #+end_src
 
 Concurrent agents share one working tree, so a change cannot be attributed to
@@ -235,9 +237,26 @@ prompt, up to the smallest =:max-violation-retries= among them. Each member has
 its own entry in the run record, carrying the same violations.
 
 If a member crashes or times out the step fails (exit 3), but violations take
-precedence (exit 4). A concurrent step cannot have =:redirect=
-(=:concurrent-redirect=) and a command step cannot be concurrent; a redirect
-that targets a concurrent step replays the whole group.
+precedence (exit 4). A command step cannot be concurrent. A redirect that
+targets a concurrent step replays the whole group.
+
+Concurrent reviewers may redirect to different earlier steps. The runner
+waits for every member, collects all findings, and redirects once to the
+earliest target among the reviewers reporting issues. That redirect counts
+against each reporting reviewer's =:max=; passing reviewers consume no
+allowance. If any reporting reviewer has exhausted its allowance, the run
+stops with exit 5 and keeps all results. If a member fails, the run stops
+without redirecting from a partial review.
+
+Findings wait for their target step in Datalevin. Before launching a step,
+the runner opens an execution interval and attaches all its pending findings
+in one transaction. An interval succeeds when its execution completes and
+its result is saved, including a review that reports issues. Success
+acknowledges only that interval's attached findings; failure leaves them
+pending. A retry opens a new interval. Prompts label findings with their
+reviewer and source interval, and ask the agent to check whether they still
+apply after earlier repairs. Existing group-level resume, replay and restart
+behavior is unchanged; feedback is restored with the execution checkpoint.
 
 *** Verdicts and redirects
 A step can send the run back to an earlier agent:

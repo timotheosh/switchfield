@@ -47,3 +47,38 @@
       (sut/finish-run! dir e2 :superseded)
       (is (nil? (sut/unfinished-run dir)))
       (is (= [:success :superseded] (map :status (sut/runs dir))) "history is kept"))))
+
+(def feedback-steps [{:agent :impl}
+                     {:agent :review :redirect {:agent :impl}}])
+
+(defn- publish! [dir eid value]
+  (let [interval (:interval (sut/open-interval! dir eid 1))]
+    (sut/complete-interval! dir eid feedback-steps
+                            {:interval interval :step 1 :step-status :redirect :verdict [value]})
+    interval))
+
+(deftest intervals-attach-pending-findings-and-acknowledge-only-on-success
+  (let [dir (temp-dir) eid (begin! dir)
+        source (publish! dir eid "first")
+        first-input (sut/pending-findings dir eid)
+        failed (sut/open-interval! dir eid 0)]
+    (testing "opening saves interval input while leaving it pending"
+      (is (= first-input (:findings failed)))
+      (is (= :open (:interval/status (last (:intervals (sut/unfinished-run dir))))))
+      (is (= first-input (sut/pending-findings dir eid))))
+    (sut/complete-interval! dir eid feedback-steps
+                            (assoc failed :step 0 :step-status :step-failed))
+    (let [retry (sut/open-interval! dir eid 0)]
+      (is (not= (:interval failed) (:interval retry)))
+      (is (= first-input (:findings retry)))
+      (publish! dir eid "later")
+      (sut/complete-interval! dir eid feedback-steps
+                              (assoc retry :step 0 :step-status :ok))
+      (is (= ["later"] (mapv :value (sut/pending-findings dir eid))))
+      (let [intervals (:intervals (sut/unfinished-run dir))]
+        (is (= [:succeeded :failed :succeeded :succeeded] (mapv :interval/status intervals)))
+        (is (= [[source 0]] (mapv :id (:interval/findings (second intervals)))))))
+    (testing "checkpoint restoration restores pending facts, retaining interval history"
+      (sut/restore-feedback! dir eid first-input)
+      (is (= first-input (sut/pending-findings dir eid)))
+      (is (= 4 (count (:intervals (sut/unfinished-run dir))))))))
