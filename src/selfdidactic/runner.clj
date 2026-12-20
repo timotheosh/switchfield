@@ -5,6 +5,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.logging :as log]
+            [selfdidactic.feedback :as feedback]
             [selfdidactic.git :as git]
             [selfdidactic.harness :as harness]
             [selfdidactic.pipeline :as pipeline]
@@ -240,6 +241,8 @@
     [(launch-member! ctx (first plans))]
     (->> plans (mapv #(future (launch-member! ctx %))) (mapv deref))))
 
+(declare entry-status)
+
 (defn- run-attempt!
   "One attempt of a group (one step, or concurrent steps): pre-snapshot, the
   agents, post-snapshot, violations, restore when needed, then append each
@@ -250,8 +253,11 @@
   share one snapshot pair: a change cannot be attributed to one of them, so
   each is held to its own :writes and all are rolled back together. Returns
   the entries, in member order."
-  [{:keys [root dir log-id work-dir eb writes worktree?] :as ctx} members n contexts record]
-  (let [plans   (mapv #(prepare-member! ctx %1 %2) members contexts)
+  [{:keys [root dir eid log-id work-dir eb writes worktree? timetable pipeline-name] :as ctx}
+   members n contexts record]
+  (let [intervals (mapv #(state/open-interval! dir eid (first %)) members)
+        contexts (mapv #(assoc %1 :findings (:findings %2)) contexts intervals)
+        plans   (mapv #(prepare-member! ctx %1 %2) members contexts)
         watch   #(when worktree? (git/watch-snapshot root eb))
         before  (git/snapshot work-dir)
         wbefore (watch)
@@ -306,8 +312,15 @@
                            :needs-outside-jurisdiction
                            (get-in parsed [:output :needs-outside-jurisdiction] [])}))
                  plans runs judged)]
-    (run! #(append! record %) entries)
-    entries))
+    (let [entries (mapv (fn [[_ step] entry interval]
+                          (let [entry (assoc entry :interval (:interval interval))]
+                            (assoc entry :step-status (entry-status step entry))))
+                        members entries intervals)
+          steps (get-in timetable [:pipelines pipeline-name :steps])]
+      (doseq [entry entries]
+        (state/complete-interval! dir eid steps entry)
+        (append! record entry))
+      entries)))
 
 (defn- entry-status
   "Calculate how one attempt ended: :violations, :redirect, :ok or :step-failed."
@@ -327,19 +340,18 @@
 
 (defn- settled
   "Calculate a group's result: its most serious member entry, with the group's
-  :step-status."
+  :step-status, retaining all member results for feedback and routing."
   [statuses entries]
   (let [[entry status] (first (sort-by (comp status-priority second)
                                        (map vector entries statuses)))]
-    (assoc entry :step-status status)))
+    (assoc entry :step-status status :members entries)))
 
 (defn- run-step!
   "Run a group of steps, retrying it after a rollback while violations persist
   and the least tolerant member's retry bound allows. A violation outside the
-  worktree stops the run at once. `context` is the first attempt's context (a
-  verdict that redirected the run here). Returns the most serious member's last
-  attempt with :step-status, :redirect when the step's verdict sends the run
-  back."
+  worktree stops the run at once. Pending feedback is attached to each member's
+  interval on every attempt. Returns the most serious member's last attempt
+  with :step-status and all :members retained for routing."
   [ctx members record context]
   (let [agents (mapv (fn [[_ step]] (get-in (:timetable ctx) [:agents (:agent step)])) members)
         bound  (apply min (map (fn [[_ step] agent]
@@ -436,7 +448,8 @@
         record   (io/file dir "runs" (str run-id ".edn"))
         steps    (get-in timetable [:pipelines pipeline-name :steps])
         groups   (pipeline/step-groups steps)
-        start    (if plan (:state plan) {:g 0 :redirects {} :context {}})]
+        start    (if plan (:state plan) {:g 0 :redirects {} :context {} :feedback []})]
+    (state/restore-feedback! dir (:eid ctx) (:feedback start))
     (io/make-parents record)
     (append! record (cond-> {:entry :header :pipeline pipeline-name
                              :writes writes :created-dirs created
@@ -447,31 +460,31 @@
                       plan (assoc :resumed? true :skipped-stages (:kept plan))
                       (and saved restart? (= run-id (:run-id saved)))
                       (assoc :restarted? true :generation generation)))
-    (loop [g (:g start) done [] redirects (:redirects start) context (:context start)]
+    (loop [g (:g start) done [] redirects (:redirects start) pending (:feedback start)]
       (if (= g (count groups))
         (finish! ctx record :success done nil wt)
         (let [members  (mapv #(vector % (nth steps %)) (nth groups g))
-              entering {:g g :redirects redirects :context context}
-              entry    (run-stage! ctx members record (count steps) context)
+              entering {:g g :redirects redirects :context {} :feedback pending}
+              entry    (run-stage! ctx members record (count steps) {})
+              pending  (state/pending-findings dir (:eid ctx))
               done     (conj done entry)
-              i        (:step entry)
-              step     (nth steps i)]
+              i        (:step entry)]
           (case (:step-status entry)
             :ok (do (complete-stage! ctx g entering entry
-                                     {:g (inc g) :redirects redirects :context {}})
-                    (recur (inc g) done redirects {}))
+                                     {:g (inc g) :redirects redirects :context {} :feedback pending})
+                    (recur (inc g) done redirects pending))
             :redirect
-            (let [used   (get redirects i 0)
-                  target (pipeline/redirect-target steps i step)]
-              (if (>= used (pipeline/redirect-max step))
-                (finish! ctx record :review-failed done i wt)
-                (let [redirects (assoc redirects i (inc used))
-                      context   {:verdict (:verdict entry) :from (pipeline/step-label step)}
-                      next-g    (pipeline/group-index groups target)]
+            (let [{:keys [exhausted target redirects sources]}
+                  (feedback/routing steps redirects (:members entry))]
+              (if (some? exhausted)
+                (finish! ctx record :review-failed done exhausted wt)
+                (let [next-g (pipeline/group-index groups target)]
                   (complete-stage! ctx g entering entry
-                                   {:g next-g :redirects redirects :context context})
-                  (append! record {:entry :redirect :from i :to target :count (inc used)})
-                  (recur next-g done redirects context))))
+                                   {:g next-g :redirects redirects :context {} :feedback pending})
+                  (doseq [source sources]
+                    (append! record {:entry :redirect :from source :to target
+                                     :count (get redirects source)}))
+                  (recur next-g done redirects pending))))
             (finish! ctx record (:step-status entry) done i wt)))))))
 
 (defn- stage-fingerprints

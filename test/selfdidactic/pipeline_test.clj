@@ -275,11 +275,10 @@
       (testing "a sequential step is not held to it"
         (is (empty? (sut/pipeline-problems
                      (with-pipeline [(rev) (rev) {:agent :impl}] ro)))))
-      (testing "a concurrent step cannot redirect"
-        (is (contains? (problem-kinds
-                        (with-pipeline [{:agent :impl}
-                                        (rev :verdict :f :redirect {:agent :impl}) (rev)] ro))
-                       :concurrent-redirect))))))
+      (testing "a concurrent step can redirect"
+        (is (empty? (problem-kinds
+                     (with-pipeline [{:agent :impl}
+                                     (rev :verdict :f :redirect {:agent :impl}) (rev)] ro))))))))
 
 ;; -- Resuming a run --------------------------------------------------------
 

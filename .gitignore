@@ -30,7 +30,7 @@
 /target
 
 # AI tools
-graft/
+/graft/
 .ignore
 reports/
 
