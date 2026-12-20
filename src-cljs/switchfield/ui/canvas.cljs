@@ -17,7 +17,7 @@
         max-n  (:max cur)]
     [:div.row
      [:label "Redirect to "
-      [:select {:value (some-> (:agent cur) name)
+      [:select {:value (or (some-> (:agent cur) name) "")
                 :on-change #(redirect i (.. % -target -value))}
        [:option {:value ""} "none"]
        (for [a agents] ^{:key a} [:option {:value (name a)} (name a)])]]

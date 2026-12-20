@@ -105,7 +105,7 @@
   [commit! root nm v merged off?]
   (let [put! (fn [p] (commit! [:prompt] p))]
     [:span
-     [:select {:disabled off? :value (some-> v name (or "")) :aria-label "Prompt"
+     [:select {:disabled off? :value (or (some-> v name) "") :aria-label "Prompt"
                :on-change #(let [x (.. % -target -value)]
                              (cond (= "+new" x) (reset! creating-prompt {:root root :nm nm}) (seq x) (put! (keyword x))))}
       (when (nil? v) [:option {:value ""} "Select a prompt…"])
@@ -132,7 +132,7 @@
             put! (fn [nv] (-> (commit! path nv)
                               (.then #(do (reset! pending? false) (swap! tick inc)))))]
         [:span.list
-         (for [[i e] (map-indexed vector rows)]
+         (doall (for [[i e] (map-indexed vector rows)]
            ^{:key (str i e @tick)}
            [:span.row
             [:input {:type "text" :disabled off? :default-value e
@@ -145,7 +145,7 @@
                       :on-click #(if (< i (count vs))
                                    (put! (into (subvec vs 0 i) (subvec vs (inc i))))
                                    (do (reset! pending? false) (swap! tick inc)))}
-             "×"]])
+             "×"]]))
          [:button {:type "button" :disabled (or off? @pending? (empty? vs)) :on-click #(reset! pending? true)}
           "+ Add"]]))))
 
@@ -168,7 +168,7 @@
                  (let [os (if (= :harness kind)
                             (distinct (concat (when (nil? v) [""]) (map name (keys (:harnesses merged))) (some-> v name vector)))
                             opts)]
-                   ^{:key k} [:select {:disabled off? :value (some-> v name (or ""))
+                   ^{:key k} [:select {:disabled off? :value (or (some-> v name) "")
                                        :on-change #(edit! commit! item f (.. % -target -value))}
                               (for [o os] ^{:key o} [:option {:value o} (cond (and (= "" o) (= :harness kind)) "—" (= "" o) "none" :else o)])]))]]))
 
