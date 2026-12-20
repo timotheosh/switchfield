@@ -38,7 +38,7 @@
         (cond
           (and (= :pipelines tab) (= :wizard mode))
           ["editing" (str "Editing pipeline " (let [n (:name draft)] (if (str/blank? (some-> n name)) "(new)" (name n)))
-                          " — changes go to a draft; shared resources are not modified here")]
+                          " — step changes go to a draft; agent, prompt and skill changes are saved right away")]
           (and (= :pipelines tab) pipeline (= :view mode)) ["view" (str "Viewing pipeline " (name pipeline) " (read-only)")]
           (= :pipelines tab) ["view" "Pipelines"]
           (= :raw tab) ["resource" "Raw EDN"]

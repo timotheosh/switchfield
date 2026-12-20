@@ -230,7 +230,7 @@
     (when (or cur (seq targets))
       [:<>
        [:label.f [:span "Redirect to"]
-        [:select {:disabled off? :value (some-> (:agent cur) name (or ""))
+        [:select {:disabled off? :value (or (some-> (:agent cur) name) "")
                   :on-change #(change! model/draft-set-redirect i (.. % -target -value))}
          [:option {:value ""} "No redirect"]
          (for [j targets :let [a (name (:agent (nth steps j)))]]
