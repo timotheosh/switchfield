@@ -46,7 +46,7 @@
     [:div.context {:class cls :role "status"} text]))
 
 (defn app []
-  (let [{:keys [view error tab]} @state/app
+  (let [{:keys [view error tab mode pipeline notice]} @state/app
         lock (:state (:lock view))]
     [:main
      [:div.top
@@ -58,6 +58,9 @@
         [:button {:class "primary" :on-click #(do (swap! state/app dissoc :confirm) (yes))} "Confirm"]
         [:button {:on-click #(swap! state/app dissoc :confirm)} "Cancel"]])
      (when error [:div.error {:role "alert"} error])
+     (when (and (not error) (= :pipelines tab) (= :view mode)
+                (= pipeline (:pipeline notice)) (= (:branch view) (:branch notice)) notice)
+       [:div.notice.success {:role "status" :aria-live "polite"} (:message notice)])
      (when (= :running lock) [:div.banner "Run in progress — editing disabled"])
      (when view
        [:div

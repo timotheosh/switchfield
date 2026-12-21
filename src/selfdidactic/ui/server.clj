@@ -69,7 +69,8 @@
 
         ["POST" "/api/apply"] (reply 200 (svc/apply-ops! root branch (:ops body)))
         ["POST" "/api/preview"] (reply 200 (svc/preview-ops root branch (:ops body)))
-        ["POST" "/api/draft"] (reply 200 (drafts/write! root branch (:name body) (:value body) (:original body)))
+        ["POST" "/api/draft"] (reply 200 (drafts/write! root branch (:name body) (:value body)
+                                                      (:original body) (:original-name body)))
         ["POST" "/api/draft/discard"] (reply 200 (drafts/discard! root branch (:name body)))
         ["GET" "/api/file"] ; query: <kind>/<name>, e.g. prompts/ACD
         (let [[kind nm] (str/split query #"/" 2)]

@@ -7,8 +7,8 @@
 (s/def ::prompt keyword?)
 (s/def ::skills (s/coll-of keyword? :kind vector?))
 
-;; Runner keys. A missing :writes is a pipeline problem, not a spec failure,
-;; so other tooling can still load the timetable.
+;; Runner keys. A missing :writes is a pipeline problem only with :must-change;
+;; otherwise omission grants no writes, just like an empty vector.
 (s/def ::writes (s/coll-of string? :kind vector?))
 (s/def ::must-change boolean?)
 (s/def ::expects #{:findings})

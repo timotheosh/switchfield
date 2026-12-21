@@ -76,6 +76,8 @@ code { font-family:ui-monospace,monospace; background:var(--card); padding:0 .3e
 .runbar > .muted { margin-top:.4rem; }
 .banner { border:1px solid color-mix(in srgb, var(--fg) 20%, var(--warn)); }
 .error { border-left:3px solid var(--bad); padding:.3rem .6rem; background:color-mix(in srgb, var(--bad) 8%, var(--bg)); border-radius:var(--radius); }
+.notice.success { color:var(--ok); border-left:3px solid var(--ok); padding:.3rem .6rem;
+  margin-top:.4rem; background:color-mix(in srgb, var(--ok) 8%, var(--bg)); border-radius:var(--radius); }
 .node:has(.run.ok) { border-left-color:var(--ok); }
 .node:has(.run.failed), .node:has(.run.violations) { border-left-color:var(--bad); }
 .node:has(.run.pending) { border-left-color:var(--line); }
@@ -107,6 +109,13 @@ code { font-family:ui-monospace,monospace; background:var(--card); padding:0 .3e
 .flowbar { flex:0 0 18rem; box-sizing:border-box; position:sticky; top:1rem; align-self:flex-start; max-height:calc(100vh - 2rem); overflow:auto;
   background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:.4rem .75rem .75rem; }
 .flowbar h4 { margin-top:.2rem; }
+.pipeline-name { margin:.2rem 0 .75rem; }
+.pipeline-name label { display:block; margin-bottom:.25rem; }
+.pipeline-name input { box-sizing:border-box; width:100%; }
+.flow-title { display:block; border:0; background:none; padding:0; text-align:left;
+  font:inherit; letter-spacing:inherit; text-transform:inherit; color:inherit; }
+.flow-title:hover:not(:disabled), .flow-title[aria-current=page] { color:var(--accent); }
+.flow-title:hover:not(:disabled) { text-decoration:underline; }
 svg.flow { display:block; }
 .flow .edge { fill:none; stroke:var(--arrow); stroke-width:1.5; }
 .flow .edge.redirect { stroke-dasharray:4 3; }

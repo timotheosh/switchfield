@@ -273,10 +273,12 @@
 (defn redirect-max [step]
   (get-in step [:redirect :max] default-max-redirects))
 
+(def default-verdict-key :findings)
+
 (defn step-verdict
   "Calculate the verdict of one attempt: for a command step the failure
   ({:exit-code n} or {:missing-artifact path}), nil on success; for an agent
-  step the `(:verdict step)` key of its parsed output. nil is no verdict. A
+  step its :verdict key of the parsed output (default :findings). nil is no verdict. A
   timeout or launch failure is a step failure, not a verdict."
   [step {:keys [process exit-code missing-artifact] :as run} parsed]
   (if (command-step? step)
@@ -287,7 +289,7 @@
         (and v (stream? artifact))
         (assoc :output (clip-output (capture-text artifact run)
                                     (or capture-max default-capture-max)))))
-    (some->> (:verdict step) (get (:output parsed)))))
+    (get (:output parsed) (get step :verdict default-verdict-key))))
 
 (defn verdict-trips?
   "A step redirects when it has a :redirect and its predicate holds."
@@ -319,9 +321,7 @@
           (when-not (contains? verdict-fns (redirect-verdict-fn step))
             [{:problem :bad-verdict-fn :step i :verdict (:verdict r)}])
           (when (and (contains? r :max) (not (pos-int? (:max r))))
-            [{:problem :bad-redirect-max :step i :max (:max r)}])
-          (when-not (or (command-step? step) (:verdict step))
-            [{:problem :redirect-without-verdict :step i}])))))))
+            [{:problem :bad-redirect-max :step i :max (:max r)}])))))))
 
 ;; -- Writes list --------------------------------------------------------
 
@@ -403,7 +403,10 @@
      (when (and (contains? step :timeout-ms) (not (pos-int? (:timeout-ms step))))
        [{:problem :bad-timeout :step i :timeout-ms (:timeout-ms step)}]))))
 
-(defn- reference-problems [timetable prompt-texts i step]
+(defn reference-problems
+  "Configuration problems shared by runner preflight and the editor preview.
+  prompt-texts optionally includes errors from reading prompt files."
+  [timetable prompt-texts i step]
   (if (command-step? step)
     (command-step-problems i step)
     (agent-reference-problems timetable prompt-texts i step)))
@@ -413,11 +416,15 @@
         agents (into {} (for [n names :let [a (get-in timetable [:agents n])] :when a]
                           [n a]))]
     (concat
-     (for [[n a] agents :when (nil? (:writes a))]
+     (for [[n a] agents :when (and (:must-change a) (nil? (:writes a)))]
        {:problem :missing-writes :agent n})
      (for [[n a] agents, p (:writes a) :let [prob (prefix-problem n p)] :when prob]
        prob)
-     (overlapping-writes agents))))
+     (mapcat (fn [group]
+               (when (:concurrent (nth steps (first group)))
+                 (overlapping-writes
+                  (select-keys agents (keep #(get-in steps [% :agent]) group)))))
+             (step-groups steps)))))
 
 (defn- command-problems
   "Calculate the plugin's problems, for steps whose references are sound."

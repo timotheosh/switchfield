@@ -31,6 +31,7 @@
 (defn fail!
   "Show a request error; on a branch change reload the timetable first (nil then)."
   [e]
+  (swap! app dissoc :notice)
   (let [{:keys [error branch]} (:body (ex-data e))]
     (if (= :branch-changed error)
       (do (swap! app assoc :mode nil :draft nil) ; an in-progress draft stays on disk

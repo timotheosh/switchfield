@@ -105,6 +105,15 @@
                [(if (integer? (:step p)) (:step p) :header) p])]
     (reduce (fn [acc [k p]] (update acc k (fnil conj []) p)) {} (concat spec pipe))))
 
+(defn draft-review
+  "Decide whether a preview can be saved, retaining problems for the editor.
+  Other pipelines' problems do not block this pipeline; shared problems do."
+  [{:keys [view error]} pipeline]
+  (let [problems (when view (problems->nodes (:problems view) (:pipeline-problems view) pipeline))]
+    {:valid? (boolean (and (map? view) (nil? error) (empty? problems)))
+     :problems problems
+     :error (or error (when-not (map? view) "The pipeline could not be checked."))}))
+
 (defn item-layers
   "Which fragment layers define an item: :repo-only, :both or :branch-only.
   owner is the item's :owners entry; frags the view's :fragments."
@@ -132,6 +141,15 @@
          " This is an in-place run: .switchfield/ fragments edited since the run began are reverted too.")))
 
 ;; ---- pure draft operations (pipeline wizard) ----
+
+(defn pipeline-draft-name
+  "The draft for a saved pipeline, including one autosaved under a new name."
+  [drafts pipeline]
+  (if (contains? drafts pipeline)
+    pipeline
+    (first (sort (keep (fn [[name draft]]
+                         (when (= pipeline (:original-name draft)) name))
+                       drafts)))))
 
 (defn draft-add-step [draft step] (update draft :steps (fnil conj []) step))
 
@@ -168,10 +186,7 @@
   [draft i agent]
   (let [a (if (string? agent) (not-empty (clojure.string/trim agent)) agent)]
     (if a
-      (-> draft
-          (update-in [:steps i :redirect] assoc :agent (keyword a))
-          ;; an agent step's redirect needs a verdict key to check; findings is the usual one
-          (update-in [:steps i] #(if (or (:verdict %) (:command %)) % (assoc % :verdict :findings))))
+      (update-in draft [:steps i :redirect] assoc :agent (keyword a))
       (update-in draft [:steps i] dissoc :redirect))))
 
 (defn draft-set-redirect-fn
@@ -188,11 +203,22 @@
   (update-in draft [:steps i] #(if (nil? v) (dissoc % k) (assoc % k v))))
 
 (defn draft-save-ops
-  "original nil: a new pipeline; otherwise its saved :steps."
-  [name draft original]
-  (cond (nil? original) [{:op :assoc-in :path [:pipelines name] :value draft}]
-        (= (:steps draft) original) []
-        :else [{:op :assoc-in :path [:pipelines name :steps] :value (:steps draft)}]))
+  "original nil: a new pipeline; otherwise its saved :steps. source identifies
+  an existing pipeline, its latest :value and defining fragments, for a rename.
+  Rename preserves current metadata; only draft steps are edited here."
+  ([name draft original] (draft-save-ops name draft original nil))
+  ([name draft original source]
+   (cond
+     (and (:name source) (not= name (:name source)))
+     ;; Removing just the winning fragment would expose a lower-layer definition.
+     (conj (vec (repeat (max 1 (count (:defined-in source)))
+                        {:op :dissoc-in :path [:pipelines (:name source)]}))
+           {:op :assoc-in :path [:pipelines name]
+            :value (assoc (or (:value source) draft)
+                          :steps (:steps draft))})
+     (nil? original) [{:op :assoc-in :path [:pipelines name] :value draft}]
+     (= (:steps draft) original) []
+     :else [{:op :assoc-in :path [:pipelines name :steps] :value (:steps draft)}])))
 
 (defn draft-name-problem
   "nil when s can name a new pipeline's draft, else why not. own is the name the

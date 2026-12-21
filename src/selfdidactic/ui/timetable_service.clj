@@ -3,6 +3,7 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [selfdidactic.pipeline :as pipeline]
+            [selfdidactic.runner :as runner]
             [selfdidactic.timetable :as timetable]
             [selfdidactic.ui.fragments :as fragments]))
 
@@ -57,11 +58,14 @@
         merged (apply timetable/merge-timetables timetable/builtin (keep :data frags))]
     {:merged    merged
      :builtin   (vec (sort timetable/builtin-harnesses))
-     :problems  (vec (timetable/problems merged))
+     :problems  (into (vec (timetable/problems merged))
+                      (for [{:keys [file error]} frags :when error]
+                        {:problem :unreadable-fragment :file file :message error}))
      :fragments (mapv #(select-keys % [:file :dir :text :error]) frags)
      :pipeline-problems
      (vec (for [[pname {:keys [steps]}] (:pipelines merged)
-                p (try (doall (concat (mapcat #(pipeline/redirect-problems steps %1 %2) (range) steps)
+                p (try (doall (concat (mapcat #(pipeline/reference-problems merged {} %1 %2) (range) steps)
+                                      (mapcat #(pipeline/redirect-problems steps %1 %2) (range) steps)
                                       (mapcat #(pipeline/concurrent-problems merged %1 %2) (range) steps)
                                       (pipeline/agent-problems merged steps)))
                        ;; spec-invalid shapes can crash these checks; :problems already reports them
@@ -143,7 +147,22 @@
   (let [r (run-ops root branch ops)]
     (if (:error r)
       r
-      {:view (view* (:frags r)) :files (vec (sort (:files r)))})))
+      (let [v (view* (:frags r))
+            merged (:merged v)
+            dirs (cond-> [(str (io/file root ".switchfield"))]
+                   (branch-dir-ok? root branch)
+                   (conj (str (io/file root ".switchfield" (pipeline/encode-branch branch)))))
+            prompt-problems
+            (mapcat (fn [pname]
+                      (try
+                        (for [[prompt {:keys [error]}] (runner/read-prompts dirs merged pname)
+                              :when error]
+                          {:problem :unreadable-prompt :pipeline pname :prompt prompt :message error})
+                        (catch Exception e
+                          [{:problem :unreadable-prompt :pipeline pname :message (ex-message e)}])))
+                    (keys (:pipelines merged)))]
+        {:view (update v :pipeline-problems into prompt-problems)
+         :files (vec (sort (:files r)))}))))
 
 (defn save-text!
   "Replace one fragment's text; it must be a single EDN map."

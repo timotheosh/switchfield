@@ -33,6 +33,17 @@
       (is (:error (drafts/discard! root "main" n)) (pr-str n)))
     (is (= before (all-files root)))))
 
+(deftest renamed-draft-retains-the-original-pipeline-identity
+  (let [root (project)
+        value {:steps [{:agent :implementer}]}
+        original [{:agent :test-writer}]]
+    (drafts/write! root "main" :renamed value original :development)
+    (is (= {:value value :original original :original-name :development}
+           (dissoc (get (drafts/read-all root "main") :renamed) :saved-at)))
+    (is (contains? (get-in (svc/view root "main") [:merged :pipelines]) :development))
+    (drafts/discard! root "main" :renamed)
+    (is (contains? (get-in (svc/view root "main") [:merged :pipelines]) :development))))
+
 (deftest refuses-when-logs-is-a-symlink-out
   (let [root (project)
         out (str (java.nio.file.Files/createTempDirectory

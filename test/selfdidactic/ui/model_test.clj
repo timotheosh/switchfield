@@ -98,6 +98,21 @@
     (is (= :branch-only (m/item-layers {:defined-in [".switchfield/b/a.edn"]} frags)))
     (is (nil? (m/item-layers nil frags)))))
 
+(deftest automatic-draft-review-blocks-invalid-or-unchecked-saves
+  (let [own {:problem :invalid :root :pipelines :path [:editing :steps 0 :agent]}
+        other {:problem :invalid :root :pipelines :path [:other :steps 0 :agent]}
+        redirect {:problem :unknown-redirect-agent :pipeline :editing :step 1}
+        shared {:problem :unknown-root-key :root :bogus}
+        valid {:view {:problems [] :pipeline-problems []}}]
+    (is (:valid? (m/draft-review valid :editing)))
+    (is (not (:valid? (m/draft-review nil :editing))))
+    (is (not (:valid? (m/draft-review {:error "preview failed"} :editing))))
+    (is (:valid? (m/draft-review (assoc-in valid [:view :problems] [other]) :editing)))
+    (let [review (m/draft-review {:view {:problems [own shared other]
+                                        :pipeline-problems [redirect]}} :editing)]
+      (is (false? (:valid? review)))
+      (is (= {0 [own] 1 [redirect] :header [shared]} (:problems review))))))
+
 (deftest valid-item-name
   (doseq [ok ["a" "x-1" "A_b"]] (is (m/valid-item-name? ok) ok))
   (doseq [bad ["" " " "a)b" "\"x" "x;y" "../x" ":foo" "a b" nil]] (is (not (m/valid-item-name? bad)) (pr-str bad))))
@@ -159,7 +174,12 @@
         (is (not (contains? (get-in (m/draft-set-redirect d 2 nil) [:steps 2]) :redirect)))
         (is (not (contains? (get-in (m/draft-set-redirect d 2 "") [:steps 2]) :redirect)))
         (is (not (contains? (get-in (m/draft-set-redirect d 2 "  ") [:steps 2]) :redirect)))
-        (is (= :findings (get-in (m/draft-set-redirect d 2 :a) [:steps 2 :verdict])) "a redirect defaults the verdict key")
+        (is (not (contains? (get-in (m/draft-set-redirect d 2 :a) [:steps 2]) :verdict))
+            "the backend default is not materialized in EDN")
+        (let [custom (-> d (m/draft-set-step-field 2 :verdict :issues)
+                          (m/draft-set-redirect 2 :a))]
+          (is (= :issues (get-in custom [:steps 2 :verdict])))
+          (is (not (contains? (get-in (m/draft-set-step-field custom 2 :verdict nil) [:steps 2]) :verdict))))
         (is (= {:agent :a :verdict 'some? :max 2} (get-in (m/draft-set-redirect-fn (m/draft-set-redirect d 2 :a) 2 'some?) [:steps 2 :redirect])))
         (is (= {:agent :a :max 2} (get-in (m/draft-set-redirect-fn (m/draft-set-redirect-fn (m/draft-set-redirect d 2 :a) 2 'some?) 2 'not-empty?) [:steps 2 :redirect])))
         (is (= 5 (get-in (m/draft-set-redirect-max d 2 5) [:steps 2 :redirect :max])))
@@ -197,6 +217,37 @@
     (is (true? (m/draft-stale? merged :gone [])) "deleted on disk")
     (is (false? (m/draft-stale? merged :new nil)) "new pipeline, no pipeline of that name")
     (is (true? (m/draft-stale? merged :p nil)) "stale when a pipeline of that name now exists")))
+
+(deftest draft-renaming-preserves-definition-and-removes-all-source-layers
+  (let [pipeline {:steps [{:agent :a}] :description "keep metadata"}
+        source {:name :old :defined-in ["repo.edn" "branch.edn"]}]
+    (is (= [{:op :dissoc-in :path [:pipelines :old]}
+            {:op :dissoc-in :path [:pipelines :old]}
+            {:op :assoc-in :path [:pipelines :new] :value pipeline}]
+           (m/draft-save-ops :new pipeline (:steps pipeline) source)))
+    (is (= [] (m/draft-save-ops :old pipeline (:steps pipeline) source)))
+    (is (= [{:op :assoc-in :path [:pipelines :old :steps] :value []}]
+           (m/draft-save-ops :old (assoc pipeline :steps []) (:steps pipeline) source)))))
+
+(deftest rename-preserves-latest-metadata-and-draft-step-edits
+  (let [original {:steps [{:agent :a}] :description "old" :removed "old"}
+        current {:steps [{:agent :a}] :description "updated" :added "new"}
+        draft (assoc original :steps [{:agent :b}])
+        ops (m/draft-save-ops :new draft (:steps original)
+                            {:name :old :defined-in ["p.edn"] :value current})]
+    (is (= (assoc current :steps [{:agent :b}]) (:value (last ops))))
+    (is (not (contains? (:value (last ops)) :removed)))
+    (is (= draft (:value (last (m/draft-save-ops :new draft (:steps original)
+                                               {:name :old :value nil}))))
+        "restoring a deleted source keeps the draft metadata")))
+
+(deftest existing-pipeline-finds-its-renamed-draft
+  (let [drafts {:renamed {:original-name :old :original []}
+                :fresh {:original nil}}]
+    (is (= :renamed (m/pipeline-draft-name drafts :old)))
+    (is (nil? (m/pipeline-draft-name drafts :other)))
+    (is (= :fresh (m/pipeline-draft-name drafts :fresh)))
+    (is (= :old (m/pipeline-draft-name (assoc drafts :old {:original []}) :old)))))
 
 (deftest draft-autosave-name
   (let [pipes {:demo {:steps []}} drafts {:wip {}}]
