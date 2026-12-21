@@ -87,6 +87,11 @@
                 {} {:output {:needs-outside-jurisdiction [{:path "x"}]}}))))))
 
 (deftest step-violations-test
+  (testing "omitting writes permits no changes even without must-change"
+    (let [snap {:head "h" :head-ref "r" :refs {} :index "i"}]
+      (is (empty? (sut/step-violations {} snap snap [] {:output {}})))
+      (is (= [:out-of-jurisdiction]
+             (map :violation (sut/step-violations {} snap snap ["src/a"] {:output {}}))))))
   (let [snap {:head "h" :head-ref "r" :refs {} :index "i"}
         agent {:writes ["src/"] :must-change true}]
     (is (= [:no-work] (map :violation (sut/step-violations agent snap snap [] {:output {}}))))
@@ -108,15 +113,25 @@
   (testing "unknown pipeline"
     (is (= #{:unknown-pipeline} (problem-kinds (assoc ctx :pipeline-name :nope)))))
   (testing "agent without :writes"
-    (is (contains? (problem-kinds (update-in ctx [:timetable :agents :tw] dissoc :writes))
-                   :missing-writes)))
+    (let [without-writes (update-in ctx [:timetable :agents :tw] dissoc :writes)]
+      (is (empty? (sut/pipeline-problems without-writes)))
+      (is (empty? (sut/pipeline-problems (assoc-in without-writes [:timetable :agents :tw :must-change] false))))
+      (is (contains? (problem-kinds (assoc-in without-writes [:timetable :agents :tw :must-change] true))
+                     :missing-writes))))
   (testing "bad and overlapping :writes"
     (is (contains? (problem-kinds (assoc-in ctx [:timetable :agents :tw :writes] ["test"]))
                    :bad-writes-prefix))
     (is (contains? (problem-kinds (assoc-in ctx [:timetable :agents :tw :writes] [".switchfield/"]))
                    :bad-writes-prefix))
-    (is (contains? (problem-kinds (assoc-in ctx [:timetable :agents :tw :writes] ["src/x/"]))
-                   :overlapping-writes)))
+    (is (empty? (sut/pipeline-problems
+                 (assoc-in ctx [:timetable :agents :tw :writes] ["src/x/"]))))
+    (is (empty? (sut/pipeline-problems
+                 (assoc-in ctx [:timetable :agents :tw :writes] ["src/"]))))
+    (let [concurrent (-> ctx
+                         (assoc-in [:timetable :agents :tw :writes] ["src/x/"])
+                         (update-in [:timetable :pipelines :dev :steps]
+                                    #(mapv (fn [s] (assoc s :concurrent true)) %)))]
+      (is (contains? (problem-kinds concurrent) :overlapping-writes))))
   (testing "references and unsupported step keys"
     (let [steps (fn [s] (assoc-in ctx [:timetable :pipelines :dev :steps] s))]
       (is (contains? (problem-kinds (steps [{:agent :ghost}])) :unknown-agent))
@@ -235,7 +250,9 @@
       (is (= {:missing-artifact "a"} (sut/step-verdict cmd {:process :ok :missing-artifact "a"} nil)))
       (is (nil? (sut/step-verdict cmd {:process :timeout} nil))))
     (is (= [1] (sut/step-verdict {:agent :r :verdict :findings} {} {:output {:findings [1]}})))
-    (is (nil? (sut/step-verdict {:agent :r} {} {:output {:findings [1]}}))))
+    (is (= [1] (sut/step-verdict {:agent :r} {} {:output {:findings [1]}})))
+    (is (= [2] (sut/step-verdict {:agent :r :verdict :issues} {} {:output {:findings [1] :issues [2]}})))
+    (is (nil? (sut/step-verdict {:agent :r} {} {:output {}}))))
   (testing "trips on the default and quoted predicates"
     (let [s {:agent :r :redirect {:agent :w}}]
       (is (sut/verdict-trips? s [1]))
@@ -248,7 +265,8 @@
           probs #(set (map :problem (sut/redirect-problems [w %] 1 %)))]
       (is (empty? (probs {:agent :r :verdict :f :redirect {:agent :w}})))
       (is (= #{:unknown-redirect-agent} (probs {:agent :r :verdict :f :redirect {:agent :zz}})))
-      (is (= #{:redirect-without-verdict} (probs {:agent :r :redirect {:agent :w}})))
+      (is (empty? (probs {:agent :r :redirect {:agent :w}})))
+      (is (= #{:bad-verdict-key} (probs {:agent :r :verdict "" :redirect {:agent :w}})))
       (is (= #{:bad-verdict-fn} (probs {:agent :r :verdict :f :redirect {:agent :w :verdict 'eval}})))
       (is (= #{:bad-redirect-max} (probs {:agent :r :verdict :f :redirect {:agent :w :max 0}})))
       (is (= #{:bad-redirect} (probs {:agent :r :verdict :f :redirect {:agent :w :x 1}}))))))

@@ -55,7 +55,7 @@
 
 (defn- tmp-of [f] (io/file (.getParentFile f) (str (.getName f) ".tmp")))
 
-(defn write! [root branch n value original]
+(defn write! [root branch n value original & [original-name]]
   (let [[f err] (target root branch n)]
     (or err
         (let [at (str (java.time.Instant/now))
@@ -66,7 +66,8 @@
           (ensure-gitignore! (.getParentFile f))
           (try (java.nio.file.Files/deleteIfExists (.toPath tmp))
                (java.nio.file.Files/writeString
-                (.toPath tmp) (pr-str {:value value :original original :saved-at at})
+                (.toPath tmp) (pr-str (cond-> {:value value :original original :saved-at at}
+                                        original-name (assoc :original-name original-name)))
                 (into-array java.nio.file.OpenOption [java.nio.file.StandardOpenOption/CREATE_NEW
                                                       java.nio.file.StandardOpenOption/WRITE]))
                (try (move java.nio.file.StandardCopyOption/ATOMIC_MOVE

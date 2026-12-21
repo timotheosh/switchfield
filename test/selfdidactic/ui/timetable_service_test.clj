@@ -3,6 +3,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [selfdidactic.ui.model :as model]
             [selfdidactic.ui.timetable-service :as svc]))
 
 (defn- project
@@ -14,9 +15,72 @@
     (doseq [f (.listFiles (io/file "resources/timetable"))
             :when (and (.isFile f) (str/starts-with? (.getName f) "example-"))]
       (spit (io/file root ".switchfield" (.getName f)) (slurp f)))
+    (doseq [[_ {:keys [path]}] (:prompts (edn/read-string (slurp "resources/timetable/example-prompts.edn")))]
+      (let [f (io/file root ".switchfield" path)]
+        (io/make-parents f)
+        (spit f "Test prompt")))
     root))
 
 (def reviewer [:agents :reviewer])
+
+(deftest rename-pipeline-does-not-expose-a-lower-layer-definition
+  (let [root (project)
+        _ (svc/create-override! root "main" [:pipelines :development])
+        before (svc/view root "main")
+        value (get-in before [:merged :pipelines :development])
+        source (assoc (get-in before [:owners [:pipelines :development]]) :name :development)
+        ops (model/draft-save-ops :renamed value (:steps value) source)
+        preview (svc/preview-ops root "main" ops)]
+    (is (nil? (:error preview)))
+    (is (not (contains? (get-in preview [:view :merged :pipelines]) :development)))
+    (is (= value (get-in preview [:view :merged :pipelines :renamed])))
+    (is (contains? (get-in (svc/view root "main") [:merged :pipelines]) :development)
+        "preview does not rename the original")
+    (let [saved (svc/apply-ops! root "main" ops)]
+      (is (nil? (:error saved)))
+      (is (not (contains? (get-in saved [:merged :pipelines]) :development)))
+      (is (= value (get-in saved [:merged :pipelines :renamed]))))))
+
+(deftest rename-retains-metadata-changed-after-draft-opened
+  (let [root (project)
+        original (get-in (svc/view root "main") [:merged :pipelines :development])
+        draft (assoc original :description "stale description")
+        _ (svc/apply-ops! root "main"
+                         [{:op :assoc-in :path [:pipelines :development :description] :value "current description"}])
+        current (svc/view root "main")
+        value (get-in current [:merged :pipelines :development])
+        source (assoc (get-in current [:owners [:pipelines :development]])
+                      :name :development :value value)
+        ops (model/draft-save-ops :renamed draft (:steps original) source)
+        saved (svc/apply-ops! root "main" ops)]
+    (is (= "current description" (get-in saved [:merged :pipelines :renamed :description])))
+    (is (nil? (get-in saved [:merged :pipelines :development])))))
+
+(deftest missing-prompt-blocks-review-until-file-is-restored
+  (let [root (project)
+        prompt (io/file root ".switchfield/prompts/implementer.md")]
+    (io/delete-file prompt)
+    (let [preview (svc/preview-ops root "main" [])
+          problems (get-in preview [:view :pipeline-problems])]
+      (is (some #(and (= :unreadable-prompt (:problem %))
+                      (= :development (:pipeline %)) (= :implementer (:prompt %))) problems))
+      (is (false? (:valid? (model/draft-review preview :development)))))
+    (spit prompt "Restored prompt")
+    (is (:valid? (model/draft-review (svc/preview-ops root "main" []) :development)))))
+
+(deftest prompt-preview-uses-runner-precedence-and-scopes-errors
+  (let [root (project)
+        branch-prompt (io/file root ".switchfield/main/prompts/implementer.md")]
+    (io/make-parents branch-prompt)
+    (spit branch-prompt "Branch prompt")
+    (io/delete-file (io/file root ".switchfield/prompts/implementer.md"))
+    (svc/apply-ops! root "main" [{:op :assoc-in :path [:pipelines :command-only]
+                                 :value {:steps [{:command {:args ["true"]}}]}}])
+    (is (:valid? (model/draft-review (svc/preview-ops root "main" []) :development)))
+    (io/delete-file branch-prompt)
+    (let [preview (svc/preview-ops root "main" [])]
+      (is (false? (:valid? (model/draft-review preview :development))))
+      (is (:valid? (model/draft-review preview :command-only))))))
 
 (deftest view-lists-fragments-and-owners
   (let [v (svc/view (project) "main")]
@@ -49,6 +113,39 @@
     (is (seq (:problems v)))
     (is (= "x" (get-in (edn/read-string (slurp (io/file root ".switchfield/example-agents.edn")))
                          [:agents :reviewer :writes])))))
+
+(deftest automatic-review-includes-runner-configuration-checks
+  (let [root (project)
+        before (svc/view root "main")
+        preview (svc/preview-ops root "main"
+                                 [{:op :assoc-in :path [:pipelines :review-check]
+                                   :value {:steps [{:command {:args ["true"]} :concurrent true}
+                                                   {:agent :unknown-agent}]}}])
+        problems (get-in preview [:view :pipeline-problems])
+        review (model/draft-review preview :review-check)]
+    (is (some #(= {:problem :unsupported-step-key :step 0 :key :concurrent :pipeline :review-check} %) problems))
+    (is (some #(and (= :unknown-agent (:problem %)) (= :review-check (:pipeline %))) problems))
+    (is (false? (:valid? review)))
+    (is (= before (svc/view root "main")) "review does not write invalid configuration")))
+
+(deftest automatic-review-allows-read-only-reviewer-with-default-verdict
+  (let [root (project)
+        preview (svc/preview-ops root "main"
+                  [{:op :dissoc-in :path [:agents :reviewer :writes]}
+                   {:op :assoc-in :path [:agents :reviewer :must-change] :value false}
+                   {:op :assoc-in :path [:pipelines :defaults]
+                    :value {:steps [{:agent :implementer}
+                                    {:agent :reviewer :redirect {:agent :implementer}}]}}])]
+    (is (:valid? (model/draft-review preview :defaults)))
+    (is (not (contains? (get-in preview [:view :merged :agents :reviewer]) :writes)))
+    (is (not (contains? (get-in preview [:view :merged :pipelines :defaults :steps 1]) :verdict)))))
+
+(deftest automatic-review-allows-sequential-overlapping-writes
+  (let [preview (svc/preview-ops (project) "main"
+                  [{:op :assoc-in :path [:agents :test-writer :writes] :value ["src/"]}])]
+    (is (:valid? (model/draft-review preview :development)))
+    (is (not-any? #(= :overlapping-writes (:problem %))
+                  (get-in preview [:view :pipeline-problems])))))
 
 (deftest apply-ops-prefers-branch-fragment-and-creates-new-files
   (let [root (project)]
@@ -100,7 +197,11 @@
     (spit (io/file root ".switchfield/zzz.edn") "{:agents")
     (let [v (svc/view root "main")]
       (is (:error (last (:fragments v))))
-      (is (empty? (:problems v))))))
+      (is (= :unreadable-fragment (:problem (last (:problems v)))))
+      (is (false? (:valid? (model/draft-review (svc/preview-ops root "main" []) :development))))
+      (is (= "{:agents" (slurp (io/file root ".switchfield/zzz.edn")))))
+    (spit (io/file root ".switchfield/zzz.edn") "{}")
+    (is (:valid? (model/draft-review (svc/preview-ops root "main" []) :development)))))
 
 (def evil (keyword "../../x"))
 

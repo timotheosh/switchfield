@@ -557,12 +557,15 @@
       (let [r (run-it! (setup!) {:impl impl} [step-impl (gate "exit 1" 1)])]
         (is (= :review-failed (:status r)))
         (is (= 4 (count (attempts r))))))
-    (testing "an agent verdict from its edn output redirects"
-      (let [rev (script-agent "cat >/dev/null; printf '```edn\\n{:findings [1]}\\n```\\n'" :writes ["docs/"])
-            r   (run-it! (setup!) {:impl impl :rev rev}
-                         [step-impl {:agent :rev :verdict :findings
-                                     :redirect {:agent :impl :max 1}}])]
-        (is (= :review-failed (:status r)))))
+    (testing "an agent verdict redirects with explicit keys or read-only defaults"
+      (doseq [explicit? [true false]]
+        (let [rev (cond-> (script-agent "cat >/dev/null; printf '```edn\\n{:findings [1]}\\n```\\n'" :writes ["docs/"])
+                    (not explicit?) (dissoc :writes))
+              r   (run-it! (setup!) {:impl impl :rev rev}
+                           [step-impl (cond-> {:agent :rev :redirect {:agent :impl :max 1}}
+                                        explicit? (assoc :verdict :findings))])]
+          (is (= :review-failed (:status r)))
+          (is (= [:impl :rev :impl :rev] (map :agent (attempts r)))))))
     (testing "without :redirect a failing command still fails the step"
       (let [r (run-it! (setup!) {:impl impl} [step-impl {:command {:args ["false"]}}])]
         (is (= :step-failed (:status r)))))))

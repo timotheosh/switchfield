@@ -146,6 +146,11 @@
     (is (= {:a 1} (get-in (second (call s "GET" "/api/timetable")) [:drafts :wip :value])))
     (is (= [200 {:ok true}] (call s "POST" "/api/draft/discard" :body {:branch "main" :name :wip})))
     (is (= {} (:drafts (second (call s "GET" "/api/timetable")))))
+    (call s "POST" "/api/draft"
+          :body {:branch "main" :name :renamed :value {:steps []}
+                 :original [{:agent :test-writer}] :original-name :development})
+    (is (= :development
+           (get-in (second (call s "GET" "/api/timetable")) [:drafts :renamed :original-name])))
     (let [[st r] (call s "POST" "/api/preview"
                        :body {:branch "main"
                               :ops [{:op :move :path [:pipelines :development :steps] :from 0 :to 1}]})]

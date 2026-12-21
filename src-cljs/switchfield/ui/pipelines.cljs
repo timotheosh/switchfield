@@ -15,9 +15,10 @@
                        (.then (fn [_] (state/load!)))
                        (.catch state/fail!))))
 
-(defn- resume! [{:keys [merged drafts]} nm]
-  (let [{:keys [value original]} (get drafts nm)]
-    (wizard/open! {:name nm :saved-name nm :new? (not (contains? (:pipelines merged) nm))
+(defn- resume! [{:keys [drafts]} nm]
+  (let [{:keys [value original original-name]} (get drafts nm)]
+    (wizard/open! {:name nm :saved-name nm :new? (and (nil? original) (nil? original-name))
+                   :original-name (or original-name (when (some? original) nm))
                    :value value :original original :saved-at (get-in drafts [nm :saved-at])})))
 
 (defn- new! []
@@ -46,10 +47,11 @@
           [:li
            [:button {:on-click #(do (wizard/flush!) (swap! state/app assoc :pipeline nm :mode :view))} (name nm)]
            " " [:span.badge (layer-badge view nm)]
-           (when (contains? drafts nm) [:span.badge "draft"])])
+           (when (model/pipeline-draft-name drafts nm) [:span.badge "draft"])])
         (for [nm drafts-only]
           ^{:key nm}
-          [:li (str (name nm) " (new, draft) ") [draft-buttons view nm off?]])])
+          [:li (str (name nm) (if (get-in drafts [nm :original-name]) " (renamed, draft) " " (new, draft) "))
+           [draft-buttons view nm off?]])])
      [:button {:disabled off? :on-click new!} "New pipeline"]]))
 
 (defn- pipeline-view [{:keys [merged owners fragments problems pipeline-problems drafts] :as view} run-rec p off? busy?]
@@ -57,8 +59,8 @@
    [:div.row
     [:button {:on-click back-to-list!} "Back to list"] " "
     [:b (name p)] " " [:span.badge (layer-badge view p)] " "
-    (if (contains? drafts p)
-      [draft-buttons view p busy?]
+    (if-let [draft-name (model/pipeline-draft-name drafts p)]
+      [draft-buttons view draft-name busy?]
       [:button {:disabled busy?
                 :on-click #(let [v (get-in merged [:pipelines p])]
                              (wizard/open! {:name p :new? false :value v :original (:steps v)}))}
