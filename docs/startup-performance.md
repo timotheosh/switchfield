@@ -1,6 +1,6 @@
 # Desktop startup measurements
 
-The Java entry point displays the supplied artwork before loading Clojure or Switchfield's CLI. Clojure adopts that same window, keeps the existing project-selection and save behavior, and dismisses the artwork when the project UI or picker is ready. CLI arguments, including `--ui`, take the headless path.
+The Java entry point displays the supplied artwork before loading Clojure or Switchfield's CLI. Clojure adopts that same window, keeps the existing project-selection and save behavior, and dismisses the artwork when the project UI or picker is ready. CLI arguments, including `--headless`, take the headless path.
 
 Measured on the development Linux machine with Java 21, cached dependencies, and the existing JavaFX 21.0.13.1 dependency, on 22 December 2026:
 

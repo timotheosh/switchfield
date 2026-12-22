@@ -54,17 +54,34 @@
                 (seq more) (recur (rest more) (conj out canon (abs (first more))))
                 :else (recur more out)))))))
 
+(defn- windows? []
+  (str/starts-with? (System/getProperty "os.name") "Windows"))
+
+(defn absolute-classpath
+  "Resolve classpath entries against the launching JVM's directory before the
+  child switches to another project."
+  [classpath cwd]
+  (let [separator java.io.File/pathSeparator]
+    (->> (str/split classpath (re-pattern (java.util.regex.Pattern/quote separator)) -1)
+         (map (fn [entry]
+                (let [f (io/file entry)]
+                  (str (if (.isAbsolute f) f (io/file cwd entry))))))
+         (str/join separator))))
+
 (defn start-run!
   "Launch a detached child running the pipeline; {:pid long :argv [...] :process
-  Process :log path}. The child ignores SIGINT/SIGHUP (sh traps them, java keeps
+  Process :log path}. On Unix the child ignores SIGINT/SIGHUP (sh traps them, java keeps
   them ignored), so stopping the server from its terminal leaves it running.
+  On Windows launch Java directly, without relying on a Unix shell.
   Its output goes to <dir>/logs/ui-run.log. :java replaces the java binary
   (tests pass a stub); it is still launched."
   [{:keys [root dir args pipeline restart? worktree? java]}]
-  (let [argv (vec (concat
-                   ["sh" "-c" "trap '' INT HUP; exec \"$@\"" "sh"
-                    (or java (-> (java.lang.ProcessHandle/current) .info .command (.orElse "java")))
-                    "-cp" (System/getProperty "java.class.path")
+  (let [windows (windows?)
+        argv (vec (concat
+                   (when-not windows ["sh" "-c" "trap '' INT HUP; exec \"$@\"" "sh"])
+                   [(or java (-> (java.lang.ProcessHandle/current) .info .command (.orElse "java")))
+                    "-cp" (absolute-classpath (System/getProperty "java.class.path")
+                                             (System/getProperty "user.dir"))
                     "--add-opens=java.base/java.nio=ALL-UNNAMED"
                     "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
                     "clojure.main" "-m" "selfdidactic.switchfield"]
@@ -72,15 +89,17 @@
                    ["--pipeline" (name pipeline)]
                    (when restart? ["--restart"])
                    (case worktree? true ["--worktree"] false ["--no-worktree"] nil)
-                   ["--headless"]))
+                   ["--no-progress"]))
         log  (io/file dir "logs" "ui-run.log")]
     (io/make-parents log)
-    (let [p (-> (ProcessBuilder. ^java.util.List argv)
+    (let [builder (-> (ProcessBuilder. ^java.util.List argv)
                 (.directory (io/file root))
                 (.redirectErrorStream true)
-                (.redirectInput (java.lang.ProcessBuilder$Redirect/from (io/file "/dev/null")))
-                (.redirectOutput (java.lang.ProcessBuilder$Redirect/appendTo log))
-                .start)]
+                (.redirectOutput (java.lang.ProcessBuilder$Redirect/appendTo log)))
+          _ (when-not windows
+              (.redirectInput builder (java.lang.ProcessBuilder$Redirect/from (io/file "/dev/null"))))
+          p (.start builder)]
+      (when windows (.close (.getOutputStream p)))
       {:pid (.pid p) :argv argv :process p :log (str log)})))
 
 (defn read-log

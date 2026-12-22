@@ -74,7 +74,7 @@ public final class Launcher {
             }
             mark("git-ready");
             if (args.length == 0) {
-                // Resolve only for desktop mode, so --ui and CLI commands do not load JavaFX.
+                // Resolve only for desktop mode, so --headless and CLI commands do not load JavaFX.
                 code = ((Number) Class.forName("selfdidactic.DesktopStartup")
                         .getMethod("run").invoke(null)).intValue();
             } else {
@@ -84,7 +84,7 @@ public final class Launcher {
             Throwable cause = cause(error);
             if (args.length == 0) {
                 System.err.println("Error: Unable to open the desktop UI: " + (cause.getMessage() == null ? cause : cause.getMessage())
-                        + ". Use --ui to start the headless web server.");
+                        + ". Use --headless to start the headless web server.");
             } else {
                 cause.printStackTrace(System.err);
             }

@@ -49,13 +49,13 @@
         _ (.setExecutable stub true)
         cwd (System/getProperty "user.dir")
         {:keys [pid argv process log]} (runs/start-run! {:root root :dir d :java (str stub)
-                                                         :args ["--ui" "--ui-port" "8080" "--config" "c.edn"]
+                                                         :args ["--headless" "--port" "8080" "--config" "c.edn"]
                                                          :pipeline :dev :restart? true :worktree? false})]
     (is (pos? pid))
     (is (= ["sh" "-c" "trap '' INT HUP; exec \"$@\"" "sh" (str stub) "-cp"] (take 6 argv)))
     (is (= ["--add-opens=java.base/java.nio=ALL-UNNAMED" "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
             "clojure.main" "-m" "selfdidactic.switchfield" "--config" (str (io/file cwd "c.edn"))
-            "--pipeline" "dev" "--restart" "--no-worktree" "--headless"]
+            "--pipeline" "dev" "--restart" "--no-worktree" "--no-progress"]
            (drop 7 argv)))
     (is (instance? Process process))
     (is (= (str (io/file d "logs" "ui-run.log")) log))
@@ -68,7 +68,28 @@
 (deftest child-args-allowlist
   (is (= ["--config" "/abs/c.edn" "--spec" "/srv/s.md" "--spec" "/srv/t.md" "--allow-dirty"
           "--config" "/srv/rel/c.toml"]
-         (runs/child-args ["--ui" "--ui-port" "8080" "--ui-port=9" "-c" "/abs/c.edn" "--spec=s.md"
-                           "-s" "t.md" "--allow-dirty" "--headless" "--restart" "--force-unlock"
+         (runs/child-args ["--headless" "--port" "8080" "--port=9" "-c" "/abs/c.edn" "--spec=s.md"
+                           "-s" "t.md" "--allow-dirty" "--no-progress" "--restart" "--force-unlock"
                            "--pipeline" "x" "--validate" "--config=rel/c.toml"]
                           "/srv"))))
+
+(deftest packaged-classpath-survives-changing-projects
+  (let [cwd (tmp)
+        absolute (str (io/file (tmp) "other.jar"))
+        separator java.io.File/pathSeparator]
+    (is (= (str/join separator [(str (io/file cwd "switchfield.jar")) absolute cwd])
+           (runs/absolute-classpath (str/join separator ["switchfield.jar" absolute ""]) cwd)))))
+
+(deftest windows-start-run-does-not-require-a-unix-shell
+  ;; Simulate Windows command construction with an executable test stub on Unix.
+  (let [d (tmp) root (tmp)
+        stub (io/file d "stub.sh")]
+    (spit stub "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' \"$@\"\n")
+    (.setExecutable stub true)
+    (let [{:keys [argv process log]}
+          (with-redefs-fn {#'runs/windows? (constantly true)}
+            #(runs/start-run! {:root root :dir d :java (str stub) :pipeline :dev}))]
+      (is (= [(str stub) "-cp"] (take 2 argv)))
+      (is (.waitFor process 5 java.util.concurrent.TimeUnit/SECONDS))
+      (when (.isAlive process) (.destroyForcibly process))
+      (is (= "-cp" (first (str/split-lines (slurp log))))))))

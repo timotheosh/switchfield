@@ -26,9 +26,9 @@
        "      --[no-]worktree    run in a new git worktree (the default), or in place\n"
        "      --restart          DESTRUCTIVE: discard the unfinished run's progress and the uncommitted work in its working tree, and start over from the first step (history is kept)\n"
        "      --allow-dirty      start although the checkout has uncommitted changes\n"
-       "      --headless         no progress line on the terminal (log output is unchanged)\n"
-       "      --ui               serve the web UI on 127.0.0.1 and block\n"
-       "      --ui-port PORT     with --ui: the port to listen on (default 7777)\n"))
+       "      --no-progress      no progress line on the terminal (log output is unchanged)\n"
+       "      --headless         serve the web UI on 127.0.0.1 and block without opening a desktop window\n"
+       "      --port PORT        with --headless: the port to listen on (default 7777)\n"))
 
 (def expected-version "switchfield 0.1.0-SNAPSHOT\n")
 
@@ -278,7 +278,7 @@
   (testing "a complete config with --pipeline resolves to :run-pipeline"
     (let [command (sut/parse-command ["--pipeline" "dev"])]
       (is (= {:kind :run-pipeline :config {:spec "s.md"} :pipeline-name :dev
-              :force-unlock? false :worktree? true :restart? false :allow-dirty? false :headless? false}
+              :force-unlock? false :worktree? true :restart? false :allow-dirty? false :no-progress? false}
              (sut/resolve-command command {:spec "s.md"})))))
   (testing "--pipeline still needs the required config"
     (is (= :usage-error
@@ -330,8 +330,8 @@
       (is (= "overwrite" (:existing (resolve ["--pipeline" "dev" "--generate-agents"] {:spec "s.md"}))))
       (is (= "ask" (:existing (resolve ["--pipeline" "dev" "--generate-agents" "--existing" "ask"] {:spec "s.md"}))))
       (is (= :usage-error (:kind (sut/parse-command ["--existing" "bogus"])))))
-    (testing "--headless is carried through"
-      (is (true? (:headless? (resolve ["--pipeline" "dev" "--headless"] {:spec "s.md"})))))
+    (testing "--no-progress is carried through"
+      (is (true? (:no-progress? (resolve ["--pipeline" "dev" "--no-progress"] {:spec "s.md"})))))
     (testing "--restart and --allow-dirty are carried through"
       (let [c (resolve ["--pipeline" "dev" "--restart" "--allow-dirty"] {:spec "s.md"})]
         (is (true? (:restart? c)))
@@ -365,16 +365,22 @@
         (is (str/includes? (:stderr r) "notes.txt"))))))
 
 (deftest ui-flag
-  (let [c (sut/parse-command ["--ui" "--ui-port" "9000"])]
+  (let [c (sut/parse-command ["--headless" "--port" "9000"])]
     (is (= :ui (:kind (sut/resolve-command c {}))))
     (is (= 9000 (:port (sut/resolve-command c {})))))
-  (is (= 7777 (:port (sut/resolve-command (sut/parse-command ["--ui"]) {}))))
-  (is (= :usage-error (:kind (sut/parse-command ["--ui" "--ui-port" "abc"]))))
+  (is (= 7777 (:port (sut/resolve-command (sut/parse-command ["--headless"]) {}))))
+  (is (= :usage-error (:kind (sut/parse-command ["--headless" "--port" "abc"]))))
   (doseq [p ["0" "65536" "-1"]]
-    (is (= :usage-error (:kind (sut/parse-command ["--ui" (str "--ui-port=" p)])))))
-  (is (= 65535 (:ui-port (sut/parse-command ["--ui" "--ui-port" "65535"]))))
+    (is (= :usage-error (:kind (sut/parse-command ["--headless" (str "--port=" p)])))))
+  (is (= 65535 (:port (sut/parse-command ["--headless" "--port" "65535"]))))
   (is (= :ui (:kind (sut/resolve-command
-                     (sut/parse-command ["--ui" "-c" "x.toml" "--spec=s.md" "--allow-dirty" "--headless"]) {})))))
+                     (sut/parse-command ["--headless" "-c" "x.toml" "--spec=s.md" "--allow-dirty"]) {})))))
+
+(deftest obsolete-ui-options-and-standalone-port-are-rejected
+  (doseq [args [["--ui"] ["--headless" "--ui-port" "9000"] ["--port" "9000"]]]
+    (is (= :usage-error (:kind (sut/parse-command args))) (pr-str args)))
+  (is (= ["Option --port requires --headless."]
+         (:errors (sut/parse-command ["--port=9000"])))))
 
 (deftest desktop-startup-is-delegated-without-resolving-the-current-project
   (is (= {:kind :desktop} (sut/parse-command [])))
@@ -391,14 +397,14 @@
           (is (= (if failure 1 0) (:exit-code result)))
           (is (= "" (:stdout result)))
           (if failure
-            (is (str/includes? (:stderr result) "Use --ui"))
+            (is (str/includes? (:stderr result) "Use --headless"))
             (is (= "" (:stderr result)))))))))
 
 (deftest missing-git-stops-every-startup-mode
   (with-redefs [git/startup-problem (constantly "Git is not on PATH. Install Git before starting Switchfield.")
                 sut/open-desktop! (fn [] (throw (AssertionError. "must not open without Git")))
                 sut/parse-command (fn [_] (throw (AssertionError. "Git is checked before parsing/configuration")))]
-    (doseq [args [[] ["--ui"] ["--help"] ["--version"] ["--pipeline" "dev"]]]
+    (doseq [args [[] ["--headless"] ["--help"] ["--version"] ["--pipeline" "dev"]]]
       (let [result (run-cli args)]
         (is (= 1 (:exit-code result)))
         (is (str/includes? (:stderr result) "Git is not on PATH"))))))
@@ -414,19 +420,19 @@
   (let [started (promise)]
     (with-redefs [git/toplevel (constantly "/project")
                   server/start! (fn [opts] (deliver started opts) {:port 9000})
-                  sut/open-desktop! (fn [_] (throw (AssertionError. "--ui must not open JavaFX")))]
-      (let [task (future (run-cli ["--ui" "--ui-port" "9000"]))]
+                  sut/open-desktop! (fn [_] (throw (AssertionError. "--headless must not open JavaFX")))]
+      (let [task (future (run-cli ["--headless" "--port" "9000"]))]
         (try
-          (is (= {:root "/project" :cli-args ["--ui" "--ui-port" "9000"] :port 9000}
+          (is (= {:root "/project" :cli-args ["--headless" "--port" "9000"] :port 9000}
                  (deref started 5000 :timed-out)))
           (is (= :still-serving (deref task 100 :still-serving)))
           (finally (future-cancel task)))))))
 
 (deftest ui-rejects-run-flags
-  (doseq [flags [["--restart"] ["--force-unlock"] ["--validate"] ["--generate-agents"]
+  (doseq [flags [["--restart"] ["--force-unlock"] ["--validate"] ["--generate-agents"] ["--no-progress"]
                  ["--existing" "skip"] ["--pipeline" "dev"] ["--pipeline=dev"] ["--worktree"] ["--no-worktree"]]]
-    (let [c (sut/parse-command (into ["--ui"] flags))]
+    (let [c (sut/parse-command (into ["--headless"] flags))]
       (is (= :usage-error (:kind c)) (pr-str flags))
-      (is (str/includes? (first (:errors c)) (str "--ui cannot be combined with " (first (str/split (first flags) #"="))))
+      (is (str/includes? (first (:errors c)) (str "--headless cannot be combined with " (first (str/split (first flags) #"="))))
           (pr-str flags))
       (is (= 2 (:exit-code (sut/execute-command! c)))))))
