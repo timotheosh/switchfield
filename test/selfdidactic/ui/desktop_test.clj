@@ -55,7 +55,7 @@
                              (map #(vector % "selfdidactic.ui.desktop-probe")
                                   ["save-close" "reopen" "failed-close" "blur-close"])
                              (map #(vector % "selfdidactic.ui.project-probe")
-                                  ["projects" "last" "unavailable" "empty"]))]
+                                  ["projects" "last" "unavailable" "empty" "window-choice"]))]
         (testing phase
           (let [result (harness/start
                         [java (str "-Duser.home=" root "/home")

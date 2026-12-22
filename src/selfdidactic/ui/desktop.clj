@@ -1,6 +1,7 @@
 (ns selfdidactic.ui.desktop
   "A WebView window around the existing local web UI. Loaded only on desktop startup."
   (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [selfdidactic.harness :as harness]
             [selfdidactic.git :as git]
@@ -48,7 +49,8 @@
 (definterface DesktopHost
   (^void saveTheme [^String choice])
   (^void closeComplete [^String error])
-  (^void openProject []))
+  (^void openProject [])
+  (^void loadComplete [^String error]))
 
 (defn- apply-appearance! [engine appearance]
   (when (= "object" (.executeScript engine "typeof window.switchfieldDesktop"))
@@ -89,47 +91,121 @@
                           (finish-session! session)))))))))
 
 (defn- register-window! [session stage stop]
-  (swap! (:state session) update :windows conj stage)
+  (swap! (:state session) assoc-in [:windows stage] stop)
   (.setOnHidden stage
                 (reify EventHandler
                   (handle [_ _]
-                    (swap! (:state session) update :windows disj stage)
-                    (if stop
-                      (background! session stop (fn [_] nil))
-                      (finish-session! session))))))
+                    (let [stop (get-in @(:state session) [:windows stage])]
+                      (swap! (:state session) update :windows dissoc stage)
+                      (if stop
+                        (background! session stop (fn [_] nil))
+                        (finish-session! session)))))))
+
+(defn- dialog-appearance [session owner]
+  (or (some-> owner .getUserData :appearance deref)
+      {:theme (read-theme (:preferences session)) :system (:system session)}))
+
+(defn- apply-native-theme! [root appearance]
+  (let [{:keys [theme system]} appearance
+        classes (.getStyleClass root)
+        stylesheet (str (io/resource "desktop.css"))]
+    (when-not (.contains (.getStylesheets root) stylesheet)
+      (.add (.getStylesheets root) stylesheet))
+    (when-not (.contains classes "project-dialog") (.add classes "project-dialog"))
+    (.removeAll classes ^java.util.Collection ["light" "dark"])
+    (.add classes (model/effective-theme theme system))))
+
+(defn- themed-alert [owner type title text]
+  (let [alert (doto (Alert. type)
+                (.initOwner owner)
+                (.setTitle title)
+                (.setContentText text))]
+    (when-let [appearance (some-> owner .getUserData :appearance deref)]
+      (apply-native-theme! (.getDialogPane alert) appearance))
+    alert))
 
 (defn- show-error! [stage text]
-  (doto (Alert. Alert$AlertType/ERROR)
-    (.initOwner stage)
-    (.setContentText text)
-    (.show)))
+  (.show (themed-alert stage Alert$AlertType/ERROR "Switchfield" text)))
 
-(defn- show-window! [session root url stop ready! failed!]
+(defn- prepare-window! [stage engine url completion done]
+  (if (compare-and-set! completion nil done)
+    (try
+      (if (and (= url (.getLocation engine))
+               (= "object" (.executeScript engine "typeof window.switchfieldDesktop")))
+        (do
+          (.setMember ^JSObject (.executeScript engine "window") "switchfieldDesktopHost" (:host (.getUserData stage)))
+          (.executeScript engine
+            "Promise.resolve().then(()=>window.switchfieldDesktop.prepareClose()).then(()=>window.switchfieldDesktopHost.closeComplete(null),e=>window.switchfieldDesktopHost.closeComplete(String(e)))"))
+        (do (reset! completion nil) (done nil)))
+      (catch Exception error
+        (reset! completion nil)
+        (show-error! stage (str "Unable to save before leaving this project: " (ex-message error)))
+        (done (ex-message error))))
+    (done "The project is already being saved. Please try again.")))
+
+(defn- show-window! [session root url stop ready! failed! replacement]
   (let [view (WebView.)
         engine (.getEngine view)
-        stage (Stage.)
+        stage (or (:stage replacement) (Stage.))
+        scene (Scene. view 1200 900)
         preferences (:preferences session)
-        appearance (atom {:theme (read-theme preferences) :system (:system session)})
-        closing? (atom false)
+        appearance (atom (dialog-appearance session stage))
+        completion (atom nil)
+        load-result (atom nil)
+        switching? (atom false)
         loading? (atom true)
+        focus-listener (reify ChangeListener
+                         (changed [_ _ _ focused?]
+                           (when focused? (refresh-system! stage engine appearance))))
         load-failed! (fn [error]
                        (when (compare-and-set! loading? true false)
                          (failed! error)
-                         (.hide stage)))
+                         (when-not replacement (.hide stage))))
+        prepare! (fn [done] (prepare-window! stage engine url completion done))
         host (reify DesktopHost
-               (openProject [_] (show-picker! session nil))
+               (loadComplete [_ error] (when-let [done @load-result] (done error)))
+               (openProject [_] (show-picker! session nil stage))
                (saveTheme [_ choice]
                  (save-theme! preferences choice)
                  (swap! appearance assoc :theme (model/theme-choice choice))
                  (when (= "system" choice) (refresh-system! stage engine appearance)))
                (closeComplete [_ error]
-                 (when @closing?
-                   (reset! closing? false)
-                   (when (nil? error) (.hide stage)))))]
-    (.setTitle stage (str "switchfield — " root))
-    (.setScene stage (Scene. view 1200 900))
-    ;; WebEngine's JS members are weak references; the window owns this callback.
-    (.setUserData stage host)
+                 (when-let [done @completion]
+                   (reset! completion nil)
+                   (done error))))
+        install! (fn []
+                   (when-let [old-listener (:focus-listener (.getUserData stage))]
+                     (.removeListener (.focusedProperty stage) ^ChangeListener old-listener))
+                   (.setTitle stage (str "switchfield — " root))
+                   (let [width (.getWidth stage) height (.getHeight stage)]
+                     (.setScene stage scene)
+                     (when replacement (.setWidth stage width) (.setHeight stage height)))
+                   (.setUserData stage {:host host :appearance appearance :prepare! prepare!
+                                        :switching? switching? :focus-listener focus-listener})
+                   (.addListener (.focusedProperty stage) focus-listener)
+                   (.setOnCloseRequest stage
+                                       (reify EventHandler
+                                         (handle [_ event]
+                                           (.consume event)
+                                           (when-not @switching?
+                                             (prepare! #(when (nil? %) (.hide stage)))))))
+                   (register-window! session stage stop))]
+    (reset! load-result
+            (fn [error]
+              (if error
+                (load-failed! (ex-info error {}))
+                (when @loading?
+                  (try
+                    (.executeScript engine "window.switchfieldDesktop.enableProjectPicker()")
+                    (when replacement
+                      (install!)
+                      (background! session (:old-stop replacement) (fn [_] nil)))
+                    (reset! loading? false)
+                    (ready! stage)
+                    (catch Throwable failure (load-failed! failure)))))))
+    ;; A replacement WebView loads off-screen while the original scene and
+    ;; server remain intact. The picker keeps the candidate strongly reachable.
+    (when replacement (reset! (:candidate replacement) scene))
     (.addListener (.stateProperty (.getLoadWorker engine))
                   (reify ChangeListener
                     (changed [_ _ _ state]
@@ -138,41 +214,21 @@
                         (try
                           (.setMember ^JSObject (.executeScript engine "window") "switchfieldDesktopHost" host)
                           (apply-appearance! engine appearance)
-                          (.executeScript engine "window.switchfieldDesktop.enableProjectPicker()")
-                          (when (compare-and-set! loading? true false) (ready! stage))
+                          (.executeScript engine
+                            "Promise.resolve().then(()=>window.switchfieldDesktop.whenReady()).then(()=>window.switchfieldDesktopHost.loadComplete(null),e=>window.switchfieldDesktopHost.loadComplete(String(e)))")
                           (catch Throwable error (load-failed! error)))
                         (#{Worker$State/FAILED Worker$State/CANCELLED} state)
                         (load-failed! (or (.getException (.getLoadWorker engine))
                                           (ex-info "The project UI could not be loaded." {})))))))
-    (.addListener (.focusedProperty stage)
-                  (reify ChangeListener
-                    (changed [_ _ _ focused?]
-                      (when focused? (refresh-system! stage engine appearance)))))
-    (.setOnCloseRequest stage
-                        (reify EventHandler
-                          (handle [_ event]
-                            (.consume event)
-                            (when (compare-and-set! closing? false true)
-                              (try
-                                (if (and (= url (.getLocation engine))
-                                         (= "object" (.executeScript engine "typeof window.switchfieldDesktop")))
-                                  (do
-                                    (.setMember ^JSObject (.executeScript engine "window") "switchfieldDesktopHost" host)
-                                    (.executeScript engine
-                                      "Promise.resolve().then(()=>window.switchfieldDesktop.prepareClose()).then(()=>window.switchfieldDesktopHost.closeComplete(null),e=>window.switchfieldDesktopHost.closeComplete(String(e)))"))
-                                  (.closeComplete ^DesktopHost host nil))
-                                (catch Exception error
-                                  (reset! closing? false)
-                                  (doto (Alert. Alert$AlertType/ERROR)
-                                    (.initOwner stage)
-                                    (.setContentText (str "Unable to save before closing: " (ex-message error)))
-                                    (.show))))))))
+    (when-not replacement
+      (install!)
+      (.show stage))
     (.load engine url)
-    (.show stage)
-    (register-window! session stage stop)
     stage))
 
-(defn- show-picker! [session explanation]
+(defn- show-picker!
+  ([session explanation] (show-picker! session explanation nil))
+  ([session explanation owner]
   (let [stage (Stage.)
         paths (atom [])
         list-view (ListView.)
@@ -185,7 +241,9 @@
                 (reset! busy? value)
                 (doseq [control [list-view open-button folder-button cancel-button]]
                   (.setDisable control value)))
-        picker {:stage stage :message message :busy! busy!}
+        appearance (atom (dialog-appearance session owner))
+        picker {:stage stage :message message :busy! busy! :owner owner
+                :candidate (atom nil)}
         select! (fn [path] (when path (open-project! session path picker)))
         box (VBox. 12.0)]
     (.setId box "project-picker")
@@ -201,6 +259,17 @@
                           (HBox. 10.0 (into-array javafx.scene.Node [open-button folder-button cancel-button]))]))
     (.setTitle stage "switchfield — Open project")
     (.setScene stage (Scene. box 640 430))
+    (.setUserData stage {:appearance appearance})
+    (apply-native-theme! box @appearance)
+    (.addListener (.focusedProperty stage)
+                  (reify ChangeListener
+                    (changed [_ _ _ focused?]
+                      (when focused?
+                        (background! session system-theme
+                                     (fn [{:keys [value]}]
+                                       (when (and value (.isShowing stage))
+                                         (reset! appearance (assoc (dialog-appearance session owner) :system value))
+                                         (apply-native-theme! box @appearance))))))))
     (.setOnAction open-button
                   (reify EventHandler
                     (handle [_ _]
@@ -228,16 +297,25 @@
                                    ^java.util.Collection
                                    (mapv #(str (.getName (java.io.File. %)) "\n" %) value)))))
                    (busy! false)))
-    stage))
+    stage)))
 
 (defn- confirm-initialize! [stage path]
-  (let [alert (doto (Alert. Alert$AlertType/CONFIRMATION)
-                (.initOwner stage)
-                (.setTitle "Initialize Git repository?")
-                (.setHeaderText "This folder is not managed by Git.")
-                (.setContentText (str "Switchfield will run git init in:\n" path
-                                      "\n\nThis creates Git metadata in this folder. Continue?")))]
+  (let [alert (themed-alert stage Alert$AlertType/CONFIRMATION "Initialize Git repository?"
+                           (str "Switchfield will run git init in:\n" path
+                                "\n\nThis creates Git metadata in this folder. Continue?"))]
+    (.setHeaderText alert "This folder is not managed by Git.")
     (= ButtonType/OK (.orElse (.showAndWait alert) ButtonType/CANCEL))))
+
+(defn- window-choice! [picker path]
+  (if-not (some-> (:owner picker) .isShowing)
+    :new
+    (let [current (ButtonType. "This window")
+          separate (ButtonType. "New window")
+          alert (themed-alert (:stage picker) Alert$AlertType/CONFIRMATION
+                              "Open project" (str "Where should this project open?\n" path))]
+      (.setAll (.getButtonTypes alert) ^java.util.Collection [current separate ButtonType/CANCEL])
+      (let [answer (.orElse (.showAndWait alert) ButtonType/CANCEL)]
+        (cond (= current answer) :current (= separate answer) :new :else :cancel)))))
 
 (defn- open-project! [session path picker]
   (when picker ((:busy! picker) true))
@@ -249,9 +327,10 @@
        (cond
          (and not-git? picker) {:needs-init? true}
          error (throw (ex-info error {:path path}))
-         :else (assoc (server/start! {:root root :cli-args [] :port 0}) :root root))))
+         :else {:root root})))
    (fn [{:keys [value error]}]
      (let [failed! (fn [error]
+                     (when picker (reset! (:candidate picker) nil))
                      (let [text (str "Unable to open project: " path "\n" (ex-message error))]
                        (if picker
                          (do (.setText (:message picker) text) ((:busy! picker) false))
@@ -270,23 +349,62 @@
              (.setText (:message picker) (str "Project not loaded: Git initialization was cancelled for " path))
              ((:busy! picker) false)))
          :else
-         (let [{:keys [root port stop]} value]
-           (try
-             (show-window!
-              session root (str "http://127.0.0.1:" port "/") stop
-              (fn [stage]
-                ;; The loaded project replaces the picker only after it is
-                ;; registered, shown, and its native bridge is ready.
-                (when picker (.hide (:stage picker)))
-                (background! session #(projects/remember-project! (:preferences session) root)
-                             (fn [{:keys [error]}]
-                               (when error
-                                 (show-error! stage (str "Project opened, but recent projects could not be saved: "
-                                                         (ex-message error)))))))
-              failed!)
-             (catch Throwable failure
-               (background! session stop (fn [_] nil))
-               (failed! failure)))))))))
+         (let [root (:root value)
+               choice (window-choice! picker root)
+               begin! (fn [replacement]
+                        (background!
+                         session #(assoc (server/start! {:root root :cli-args [] :port 0}) :root root)
+                         (fn [{:keys [value error]}]
+                           (let [failed-open! (fn [error]
+                                                (when replacement
+                                                  (reset! (:switching? replacement) false)
+                                                  (.setDisable (:old-view replacement) false))
+                                                (failed! error))]
+                             (if error
+                               (failed-open! error)
+                               (let [{:keys [port stop]} value]
+                                 (try
+                                   (show-window!
+                                    session root (str "http://127.0.0.1:" port "/") stop
+                                    (fn [stage]
+                                      (when picker
+                                        (reset! (:candidate picker) nil)
+                                        (.hide (:stage picker)))
+                                      (background! session #(projects/remember-project! (:preferences session) root)
+                                                   (fn [{:keys [error]}]
+                                                     (when error
+                                                       (show-error! stage (str "Project opened, but recent projects could not be saved: "
+                                                                               (ex-message error)))))))
+                                    (fn [error]
+                                      (when replacement (background! session stop (fn [_] nil)))
+                                      (failed-open! error))
+                                    replacement)
+                                   (catch Throwable failure
+                                     (background! session stop (fn [_] nil))
+                                     (failed-open! failure)))))))))]
+           (case choice
+             :cancel (do
+                       (.setText (:message picker) "Project opening was cancelled.")
+                       ((:busy! picker) false))
+             :new (begin! nil)
+             :current
+             (let [stage (:owner picker)
+                   {:keys [prepare! switching?]} (.getUserData stage)
+                   old-view (.getRoot (.getScene stage))
+                   replacement {:stage stage :old-view old-view :switching? switching?
+                                :old-stop (get-in @(:state session) [:windows stage])
+                                :candidate (:candidate picker)}]
+               (if (compare-and-set! switching? false true)
+                 (do
+                   (.setDisable old-view true)
+                   (prepare! (fn [error]
+                               (if error
+                                 (do
+                                   (reset! switching? false)
+                                   (.setDisable old-view false)
+                                   (failed! (ex-info error {})))
+                                 (begin! replacement)))))
+                 (failed! (ex-info "This window is already opening another project." {})))))))))))
 
 (defn open!
   "Run desktop project selection and windows in one JavaFX session.
@@ -295,7 +413,7 @@
   (let [preferences (projects/preferences)
         selection (projects/startup-selection "." (projects/read-recents preferences))
         session {:preferences preferences :system (system-theme)
-                 :state (atom {:windows #{} :pending 0}) :closed (promise)
+                 :state (atom {:windows {} :pending 0}) :closed (promise)
                  :worker (Executors/newSingleThreadExecutor
                           (reify ThreadFactory
                             (newThread [_ task]

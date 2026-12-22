@@ -6,8 +6,10 @@
             [selfdidactic.git :as git]
             [selfdidactic.harness :as harness]
             [selfdidactic.ui.desktop :as desktop]
+            [selfdidactic.ui.drafts :as drafts]
             [selfdidactic.ui.projects :as projects]
-            [selfdidactic.ui.server :as server])
+            [selfdidactic.ui.server :as server]
+            [selfdidactic.ui.timetable-service :as service])
   (:import [javafx.application Platform]
            [javafx.scene.web WebView]
            [javafx.scene.control ButtonType]
@@ -45,7 +47,7 @@
   (.executeScript (.getEngine (.getRoot (.getScene stage))) script))
 
 (defn- loaded? [stage]
-  (and stage (= true (js stage "!!window.switchfieldDesktopHost && !!document.querySelector('nav.tabs')"))))
+  (and stage (= true (js stage "!!window.switchfieldDesktopHost && !!document.querySelector('nav.tabs') && Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Open project…')"))))
 
 (defn- close-project! [stage]
   (.fireEvent stage (WindowEvent. stage WindowEvent/WINDOW_CLOSE_REQUEST)))
@@ -88,6 +90,110 @@
            (check! (str/includes? (.getContentText pane) "git init") "initialization command is not explained")
            (.fire (.lookupButton pane button))))))
 
+(defn- respond-to-window! [text]
+  (await! #(fx! (fn [] (some (fn [w] (= "Open project" (.getTitle w))) (Window/getWindows)))))
+  (fx! (fn []
+         (let [window (first (filter #(= "Open project" (.getTitle %)) (Window/getWindows)))
+               pane (.getRoot (.getScene window))
+               button (first (filter #(= text (.getText %)) (.getButtonTypes pane)))]
+           (check! button (str "missing window choice: " text))
+           (.fire (.lookupButton pane button))))))
+
+(defn- choose-theme! [stage choice]
+  (fx! #(js stage (str "var s=document.querySelector('.theme select');s.value='" choice
+                      "';s.dispatchEvent(new Event('change',{bubbles:true}))"))))
+
+(defn- check-native-theme! [stage expected]
+  (fx! (fn []
+         (let [root (.getRoot (.getScene stage))]
+           (.applyCss root)
+           (check! (.contains (.getStyleClass root) expected) "native theme class differs from active choice")
+           (check! (= (if (= expected "dark") "0x16161aff" "0xffffffff")
+                      (str (.getFill (first (.getFills (.getBackground root))))))
+                   "native background does not match active theme")))))
+
+(defn- broken-server! []
+  (let [s (com.sun.net.httpserver.HttpServer/create (java.net.InetSocketAddress. "127.0.0.1" 0) 0)]
+    (.createContext s "/"
+                    (reify com.sun.net.httpserver.HttpHandler
+                      (handle [_ exchange]
+                        (let [body (.getBytes "<html><body>Broken UI</body></html>" "UTF-8")]
+                          (.sendResponseHeaders exchange 200 (alength body))
+                          (with-open [out (.getResponseBody exchange)] (.write out body))))))
+    (.start s)
+    {:port (.getPort (.getAddress s)) :stop #(.stop s 0)}))
+
+(defn- window-choice-checks! [original root other preferences system fail-write? fail-other? fail-load? fail-data? opened stopped]
+  ;; Both explicit overrides and both System appearances reach native controls.
+  (doseq [[choice os expected] [["system" "dark" "dark"] ["light" "dark" "light"]
+                               ["dark" "light" "dark"] ["system" "light" "light"]]]
+    (reset! system os)
+    (choose-theme! original choice)
+    (await! #(fx! (fn [] (= expected (js original "document.documentElement.dataset.theme")))))
+    (let [p (open-picker! original)]
+      (check-native-theme! p expected)
+      (fx! #(.fire (.lookup (.getRoot (.getScene p)) "#cancel-picker")))))
+  ;; Cancel starts no server and leaves the original editor alone.
+  (open-picker! original)
+  (select-recent! other)
+  (respond-to-window! "Cancel")
+  (let [p (ready-picker!)]
+    (check! (= 1 (count @opened)) "Cancel started another server")
+    (fx! #(.fire (.lookup (.getRoot (.getScene p)) "#cancel-picker"))))
+  (fx! #(js original "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='New pipeline').click()"))
+  (await! #(fx! (fn [] (= true (js original "!!document.querySelector('#pipeline-name')")))))
+  (fx! #(js original "var i=document.querySelector('#pipeline-name');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'switch-save');i.dispatchEvent(new Event('input',{bubbles:true}))"))
+  (reset! fail-write? true)
+  (open-picker! original)
+  (select-recent! other)
+  (respond-to-window! "This window")
+  (ready-picker!)
+  (check! (str/includes? (message) "could not be saved") "save failure was not shown")
+  (check! (str/ends-with? (fx! #(.getTitle original)) root) "save failure replaced the project")
+  (check! (= 1 (count @opened)) "save failure started another server")
+  (check! (empty? @stopped) "save failure stopped original server")
+  (reset! fail-write? false)
+  (reset! fail-other? true)
+  (select-recent! other)
+  (respond-to-window! "This window")
+  (ready-picker!)
+  (check! (str/includes? (message) "test server failure") "server failure was not shown")
+  (check! (empty? @stopped) "server failure stopped original server")
+  (check! (contains? (drafts/read-all root "main") :switch-save) "switch lost the original draft")
+  (reset! fail-other? false)
+  (reset! fail-load? true)
+  (select-recent! other)
+  (respond-to-window! "This window")
+  (ready-picker!)
+  (await! #(= 1 (count @stopped)))
+  (check! (str/ends-with? (fx! #(.getTitle original)) root) "failed page load replaced original project")
+  (check! (= root (first (projects/read-recents preferences))) "failed page load changed last project")
+  (check! (fx! #(not (.isDisabled (.getRoot (.getScene original))))) "failed switch left original editor disabled")
+  (reset! fail-load? false)
+  (reset! fail-data? true)
+  (select-recent! other)
+  (respond-to-window! "This window")
+  (ready-picker!)
+  (await! #(= 2 (count @stopped)))
+  (check! (str/includes? (message) "test-project-data-failure") "project data failure was not shown")
+  (check! (str/ends-with? (fx! #(.getTitle original)) root) "data failure replaced the original project")
+  (check! (= root (first (projects/read-recents preferences))) "data failure changed last project")
+  (reset! fail-data? false)
+  (let [width (fx! #(.getWidth original)) height (fx! #(.getHeight original))]
+    (select-recent! other)
+    (respond-to-window! "This window")
+    (await! #(fx! (fn [] (and (loaded? original) (str/ends-with? (.getTitle original) other)))))
+    (await! #(= 3 (count @stopped)))
+    (check! (= [width height] (fx! #(vector (.getWidth original) (.getHeight original)))) "replacement changed window dimensions"))
+  (check! (= [original] (fx! project-windows)) "This window created another project window")
+  ;; The replacement has its own close handler and can itself open a new window.
+  (open-picker! original)
+  (select-recent! root)
+  (respond-to-window! "New window")
+  (await! #(fx! (fn [] (and (= 2 (count (project-windows))) (every? loaded? (project-windows))))))
+  (check! (str/ends-with? (fx! #(.getTitle original)) other) "New window changed original project")
+  (doseq [stage (fx! project-windows)] (fx! #(close-project! stage))))
+
 (defn -main [root phase]
   (let [other (temp-dir)
         plain (temp-dir)
@@ -96,10 +202,16 @@
         original-selection projects/startup-selection
         original-start server/start!
         original-preflight git/startup-problem
+        original-write drafts/write!
+        original-view service/view
+        fail-data? (atom false)
+        fail-write? (atom false)
+        fail-load? (atom false)
+        system (atom "dark")
         missing-git? (atom false)
         fail-other? (atom false)
         opened (atom [])
-        stopped (atom #{})
+        stopped (atom [])
         error (atom nil)
         done (promise)]
     (git/initialize! other)
@@ -109,6 +221,7 @@
     (.clear (.node preferences "recent-projects"))
     (doseq [path (reverse (case phase
                            "projects" [root other plain]
+                           "window-choice" [root other]
                            "last" [other]
                            "unavailable" [missing other]
                            []))]
@@ -129,8 +242,11 @@
                    (let [original (fx! #(first (project-windows)))
                          expected (if (= "last" phase) other root)]
                      (check! (str/ends-with? (fx! #(.getTitle original)) expected) "wrong startup project")
-                     (if (= "last" phase)
-                       (fx! #(close-project! original))
+                     (cond
+                       (= "last" phase) (fx! #(close-project! original))
+                       (= "window-choice" phase)
+                       (window-choice-checks! original root other preferences system fail-write? fail-other? fail-load? fail-data? opened stopped)
+                       :else
                        (do
                          ;; Cancelling a picker must not touch the original draft.
                          (fx! #(js original "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='New pipeline').click()"))
@@ -154,6 +270,7 @@
                          (reset! missing-git? false)
                          (select-recent! plain)
                          (respond-to-init! ButtonType/OK)
+                         (respond-to-window! "New window")
                          (await! #(fx! (fn [] (and (= 2 (count (project-windows)))
                                                  (every? loaded? (project-windows))))))
                          (check! (.isDirectory (io/file plain ".git")) "confirmed init did not create Git metadata")
@@ -165,16 +282,19 @@
                          (open-picker! original)
                          (reset! fail-other? true)
                          (select-recent! other)
+                         (respond-to-window! "New window")
                          (ready-picker!)
                          (check! (str/includes? (message) "test server failure") "server error was not shown")
                          (check! (not= other (first (projects/read-recents preferences))) "failed open changed last project")
                          (reset! fail-other? false)
                          (select-recent! other)
+                         (respond-to-window! "New window")
                          (await! #(fx! (fn [] (and (= 2 (count (project-windows)))
                                                  (every? loaded? (project-windows))))))
                          ;; Selecting the same project again opens another independent window.
                          (open-picker! original)
                          (select-recent! root)
+                         (respond-to-window! "New window")
                          (await! #(fx! (fn [] (and (= 3 (count (project-windows)))
                                                  (every? loaded? (project-windows))))))
                          (doseq [stage (fx! project-windows)]
@@ -188,13 +308,22 @@
       (.setDaemon driver true)
       (.start driver)
       (let [code (with-redefs [projects/startup-selection (fn [_ paths]
-                                                          (original-selection (if (= phase "projects") root plain) paths))
+                                                          (original-selection (if (#{"projects" "window-choice"} phase) root plain) paths))
                               git/startup-problem (fn [] (if @missing-git? "Git is not on PATH." (original-preflight)))
-                              desktop/system-theme (constantly "dark")
+                              service/view (fn [path branch]
+                                             (if (and @fail-data? (= path other))
+                                               {:error :test-project-data-failure}
+                                               (original-view path branch)))
+                              desktop/system-theme (fn [] @system)
+                              drafts/write! (fn [& args]
+                                              (if @fail-write?
+                                                {:error :test-save-failure}
+                                                (apply original-write args)))
                               server/start! (fn [opts]
                                               (when (and @fail-other? (= other (:root opts)))
                                                 (throw (ex-info "test server failure" {})))
-                                              (let [{:keys [port stop] :as s} (original-start opts)]
+                                              (let [{:keys [port stop] :as s} (if (and @fail-load? (= other (:root opts)))
+                                                                                  (broken-server!) (original-start opts))]
                                                 (swap! opened conj opts)
                                                 (assoc s :stop #(do (stop) (swap! stopped conj port)))))]
                    (cli/run-cli! []))]

@@ -51,10 +51,16 @@ For a folder outside any Git repository, Switchfield asks before running
 message. Switchfield uses the system =git= executable, not a Java Git library;
 every startup mode checks that Git can be started from =PATH= before proceeding.
 
-*Open project…* in the desktop UI opens the picker and then a separate project
-window, leaving the current editor intact. Each selection opens a new window,
-including when the same project is already open. No duplicate-window detection
-or run coordination is added. Browser =--ui= mode keeps its existing behavior
+*Open project…* in the desktop UI opens the picker, then asks whether to use
+*This window*, *New window*, or *Cancel*. This window runs the existing save
+checks, keeps the current project intact if saving or loading fails, and
+switches the window only after the selected project loads successfully. New
+window leaves the current editor intact. There is no remembered window choice,
+duplicate-window detection, or run coordination. A startup picker opens directly
+because there is no existing project window to replace.
+
+The project picker and JavaFX confirmation dialogs follow the active
+*System*, *Light*, or *Dark* appearance. Browser =--ui= mode keeps its existing behavior
 and does not show this native button.
 
 Closing a project window waits for pending UI writes and draft autosave before

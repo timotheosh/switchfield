@@ -21,6 +21,7 @@
            (try (.getItem js/localStorage theme-key) (catch :default _ nil)))))
 (defonce ^:private desktop-system-theme (atom nil))
 (defonce ^:private project-picker-available? (r/atom false))
+(defonce ^:private initial-load (atom nil))
 
 (defn- apply-theme! []
   (let [t @selected-theme
@@ -71,9 +72,16 @@
                 (throw error)))))
 
 ;; A narrow bridge used only by the JavaFX window, including release builds.
+(defn- when-desktop-ready! []
+  (-> @initial-load
+      (.then (fn [_]
+               (when-not (:view @state/app)
+                 (throw (js/Error. (or (:error @state/app) "Project data could not be loaded."))))))))
+
 (goog/exportSymbol "switchfieldDesktop"
                    (js-obj "setAppearance" set-desktop-appearance!
                            "enableProjectPicker" #(reset! project-picker-available? true)
+                           "whenReady" when-desktop-ready!
                            "prepareClose" prepare-desktop-close!))
 
 (defn- context-bar
@@ -126,5 +134,7 @@
           [panels/panel view tab])])]))
 
 (defn init []
-  (.catch (state/load!) state/fail!)
+  (let [loaded (state/load!)]
+    (reset! initial-load loaded)
+    (.catch loaded state/fail!))
   (.render (rdc/create-root (js/document.getElementById "app")) (r/as-element [app])))
