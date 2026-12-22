@@ -403,6 +403,13 @@
         (is (= 1 (:exit-code result)))
         (is (str/includes? (:stderr result) "Git is not on PATH"))))))
 
+(deftest desktop-reuses-the-launchers-window
+  (let [window (Object.)
+        received (atom nil)]
+    (with-redefs [sut/open-desktop! #(reset! received %)]
+      (is (zero? (sut/run-cli! [] window)))
+      (is (identical? window @received)))))
+
 (deftest explicit-ui-remains-a-blocking-headless-server
   (let [started (promise)]
     (with-redefs [git/toplevel (constantly "/project")

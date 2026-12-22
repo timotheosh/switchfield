@@ -6,6 +6,7 @@
             [selfdidactic.git :as git]
             [selfdidactic.pipeline :as pipeline]
             [selfdidactic.progress :as progress]
+            [selfdidactic.startup :as startup]
             [selfdidactic.runner :as runner]
             [selfdidactic.timetable :as timetable]
             [selfdidactic.ui.server :as server]
@@ -383,16 +384,20 @@
 
 (defn open-desktop!
   "Load JavaFX only for desktop startup; headless/CLI paths need no GUI toolkit."
-  []
-  ((requiring-resolve 'selfdidactic.ui.desktop/open!)))
+  ([] (open-desktop! nil))
+  ([startup-window]
+   (startup/mark! "desktop-load-start")
+   (let [open (requiring-resolve 'selfdidactic.ui.desktop/open!)]
+     (startup/mark! "desktop-ready")
+     (if startup-window (open startup-window) (open)))))
 
 (defn- desktop-error [error]
   (error-response (str "Unable to open the desktop UI: " (ex-message error)
                        ". Use --ui to start the headless web server.")))
 
-(defn- desktop-response! []
+(defn- desktop-response! [startup-window]
   (try
-    (do (open-desktop!) {:exit-code 0})
+    (do (if startup-window (open-desktop! startup-window) (open-desktop!)) {:exit-code 0})
     (catch Exception error (desktop-error error))
     (catch LinkageError error (desktop-error error))))
 
@@ -412,7 +417,7 @@
     :generate-agents (generate-agents-response! command)
     :run-pipeline (run-pipeline-response! command)
     :ui (ui-response! command)
-    :desktop (desktop-response!)))
+    :desktop (desktop-response! (:startup-window command))))
 
 (defn emit-response!
   "Write response data to the appropriate output streams."
@@ -438,13 +443,15 @@
 
 (defn run-cli!
   "Run the CLI without terminating the JVM, returning its exit code."
-  [args]
+  ([args] (run-cli! args nil))
+  ([args startup-window]
   (let [response (if-let [problem (git/startup-problem)]
                    (error-response problem)
-                   (let [command (parse-command args)]
+                   (let [command (cond-> (parse-command args)
+                                   (and (empty? args) startup-window) (assoc :startup-window startup-window))]
                      (-> (if (= :run (:kind command))
                            (resolve-configured! command)
                            command)
                          execute-command!)))]
     (emit-response! response)
-    (:exit-code response)))
+    (:exit-code response))))

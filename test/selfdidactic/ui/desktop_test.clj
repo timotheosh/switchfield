@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [selfdidactic.harness :as harness]
+            [selfdidactic.launcher :as launcher]
             [selfdidactic.ui.desktop :as desktop]
             [selfdidactic.ui.desktop-model :as model]))
 
@@ -57,7 +58,7 @@
           java (-> (java.lang.ProcessHandle/current) .info .command (.orElse "java"))]
       (doseq [argv [["git" "init" "-q" "-b" "main"]
                     ["git" "-c" "user.name=Test" "-c" "user.email=test@example.invalid"
-                     "commit" "--allow-empty" "-qm" "init"]]]
+                     "-c" "commit.gpgsign=false" "commit" "--allow-empty" "-qm" "init"]]]
         (is (= :ok (:process (harness/start argv root)))))
       (io/make-parents (io/file root ".switchfield/pipelines.edn"))
       (spit (io/file root ".switchfield/pipelines.edn")
@@ -79,3 +80,46 @@
                         cwd {:timeout-ms 90000})]
             (is (= :ok (:process result)) (pr-str result))
             (is (str/includes? (:out result) "DESKTOP_PROBE_OK") (pr-str result))))))))
+
+(deftest ^:integration early-java-entry-native-regressions
+  (when (= "1" (System/getenv "SWITCHFIELD_TEST_DESKTOP"))
+    (launcher/launcher-class!)
+    (let [root (str (java.nio.file.Files/createTempDirectory
+                     "switchfield-java-entry-" (make-array java.nio.file.attribute.FileAttribute 0)))
+          output (str (io/file root "probe-classes"))
+          classpath (str/join java.io.File/pathSeparator
+                              (map #(.getCanonicalPath (io/file %))
+                                   (str/split (System/getProperty "java.class.path")
+                                              (re-pattern java.io.File/pathSeparator))))
+          compiler (javax.tools.ToolProvider/getSystemJavaCompiler)
+          java (-> (java.lang.ProcessHandle/current) .info .command (.orElse "java"))]
+      (is (some? compiler) "Native launcher regression tests need a JDK")
+      (when compiler
+        (.mkdirs (io/file output))
+        (is (zero? (.run compiler nil System/out System/err
+                         (into-array String ["--release" "17" "-proc:none" "-cp" classpath "-d" output
+                                             "test-java/selfdidactic/DesktopLauncherProbe.java"]))))
+        (is (= :ok (:process (harness/start ["git" "init" "-q" "-b" "main"] root))))
+        (io/make-parents (io/file root ".switchfield/pipelines.edn"))
+        (spit (io/file root ".switchfield/pipelines.edn")
+              "{:pipelines {:sample {:steps [{:command {:args [\"true\"]}}]}}}")
+        (doseq [mode ["normal" "cancel"]]
+          (testing mode
+            (let [result (harness/start
+                          (cond-> [java (str "-Duser.home=" root "/home")
+                                   (str "-Djava.util.prefs.userRoot=" root "/preferences")
+                                   "--add-opens=java.base/java.nio=ALL-UNNAMED"
+                                   "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
+                                   "-cp" (str classpath java.io.File/pathSeparator output)
+                                   "selfdidactic.DesktopLauncherProbe"]
+                            (= mode "cancel") (conj "cancel"))
+                          root {:env {"SWITCHFIELD_STARTUP_TIMING" "1"} :timeout-ms 90000})
+                  times (into {} (for [[_ event value] (re-seq #"(?m)^\[startup\] (\S+) (\d+)ms" (:err result))]
+                                   [event (parse-long value)]))]
+              (is (= :ok (:process result)) (pr-str result))
+              (is (str/includes? (:out result) (if (= mode "cancel") "LAUNCHER_CANCEL_OK" "LAUNCHER_PROBE_OK"))
+                  (pr-str result))
+              (when (= mode "normal")
+                (is (every? times ["splash-visible" "clojure-start" "cli-ready" "ui-ready"]) (pr-str result))
+                (when (every? times ["splash-visible" "clojure-start"])
+                  (is (<= (times "splash-visible") (times "clojure-start"))))))))))))

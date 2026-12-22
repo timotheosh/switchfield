@@ -5,6 +5,7 @@
             [clojure.string :as str]
             [selfdidactic.harness :as harness]
             [selfdidactic.git :as git]
+            [selfdidactic.startup :as startup]
             [selfdidactic.ui.desktop-model :as model]
             [selfdidactic.ui.projects :as projects]
             [selfdidactic.ui.server :as server])
@@ -105,7 +106,8 @@
 (defn- finish-startup! [session]
   (when-let [stage @(:loading session)]
     (reset! (:loading session) nil)
-    (.hide stage)))
+    (.hide stage)
+    (startup/mark! "splash-dismissed")))
 
 (defn- show-startup! [session]
   (let [image (with-open [stream (io/input-stream (io/resource "switchfield.png"))]
@@ -326,6 +328,7 @@
                                    ^java.util.Collection
                                    (mapv #(str (.getName (java.io.File. %)) "\n" %) value)))))
                    (busy! false)
+                   (when @(:loading session) (startup/mark! "picker-ready"))
                    (finish-startup! session)))
     stage)))
 
@@ -397,6 +400,7 @@
                                    (show-window!
                                     session root (str "http://127.0.0.1:" port "/") stop
                                     (fn [stage]
+                                      (when @(:loading session) (startup/mark! "ui-ready"))
                                       (finish-startup! session)
                                       (when picker
                                         (reset! (:candidate picker) nil)
@@ -437,39 +441,49 @@
                                  (begin! replacement)))))
                  (failed! (ex-info "This window is already opening another project." {})))))))))))
 
-(defn open!
-  "Run desktop project selection and windows in one JavaFX session.
-  Detached runs and explicit --ui servers keep their existing lifetimes."
-  []
-  (let [session {:state (atom {:windows {} :pending 0})
-                 :loading (atom nil) :closed (promise)
-                 :worker (Executors/newSingleThreadExecutor
-                          (reify ThreadFactory
-                            (newThread [_ task]
-                              (doto (Thread. task "switchfield-projects") (.setDaemon true)))))}]
-    (try
-      (Platform/startup
+(defn- begin-session! [session startup-window]
+  (Platform/setImplicitExit false)
+  (if (and startup-window (not (.isShowing startup-window)))
+    (finish-session! session)
+    (let [loading (or startup-window (show-startup! session))]
+      (when startup-window
+        (register-window! session loading nil)
+        (reset! (:loading session) loading))
+      (startup/mark! "desktop-session")
+      (background!
+       session
        (fn []
-         (Platform/setImplicitExit false)
-         (try
-           (let [loading (show-startup! session)]
-             (background!
-              session
-              (fn []
-                (let [preferences (projects/preferences)]
-                  {:preferences preferences :system (system-theme)
-                   :selection (projects/startup-selection "." (projects/read-recents preferences))}))
-              (fn [{:keys [value error]}]
-                (if error
-                  (deliver (:closed session) error)
-                  (when (.isShowing loading)
-                    (let [session (merge session (dissoc value :selection))
-                          selection (:selection value)]
-                      (if-let [root (:root selection)]
-                        (open-project! session root nil)
-                        (show-picker! session (:explanation selection)))))))))
-           (catch Throwable error (deliver (:closed session) error)))))
-      (when-let [error @(:closed session)] (throw error))
-      (finally
-        (.shutdownNow (:worker session))
-        (Platform/exit)))))
+         (let [preferences (projects/preferences)
+               result {:preferences preferences :system (system-theme)
+                       :selection (projects/startup-selection "." (projects/read-recents preferences))}]
+           (startup/mark! "project-selection-ready")
+           result))
+       (fn [{:keys [value error]}]
+         (if error
+           (deliver (:closed session) error)
+           (when (.isShowing loading)
+             (let [session (merge session (dissoc value :selection))
+                   selection (:selection value)]
+               (if-let [root (:root selection)]
+                 (open-project! session root nil)
+                 (show-picker! session (:explanation selection)))))))))))
+
+(defn open!
+  "Run desktop selection in one toolkit, adopting the launcher's splash when supplied."
+  ([] (open! nil))
+  ([startup-window]
+   (let [session {:state (atom {:windows {} :pending 0})
+                  :loading (atom nil) :closed (promise)
+                  :worker (Executors/newSingleThreadExecutor
+                           (reify ThreadFactory
+                             (newThread [_ task]
+                               (doto (Thread. task "switchfield-projects") (.setDaemon true)))))}
+         begin! (fn []
+                  (try (begin-session! session startup-window)
+                       (catch Throwable error (deliver (:closed session) error))))]
+     (try
+       (if startup-window (Platform/runLater begin!) (Platform/startup begin!))
+       (when-let [error @(:closed session)] (throw error))
+       (finally
+         (.shutdownNow (:worker session))
+         (Platform/exit))))))

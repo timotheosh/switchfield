@@ -36,9 +36,10 @@ Running without arguments opens the project UI in a JavaFX WebView window:
 $ clojure -M:run
 #+end_example
 
-The bundled Switchfield artwork is shown once JavaFX starts, while project
-lookup and the first project UI or picker load. It closes when that interface
-is ready, without a fixed display delay.
+The packaged JAR starts through a small Java launcher: it shows the bundled
+Switchfield artwork before loading Clojure and the application. The source
+entry point also defers application loading until the image is visible. It
+closes when the project UI or picker is ready, without a fixed display delay.
 
 This needs a graphical desktop and Java compatible with JavaFX 21 (Java 17
 or later). JavaFX is included as a dependency; no separate browser is needed.
@@ -87,6 +88,11 @@ $ clojure -T:build ci
 into the uberjar, so Node and npm are needed to build (not to run the jar). The
 compiled JavaScript (=resources/public/js=) is not committed.
 
+Building and running the desktop UI from source needs a JDK (Java 17 or later).
+The source entry point compiles its small Java launcher on the first desktop
+launch and after Java source changes. Packaged runs need only Java; headless
+source CLI commands do not compile the launcher or start JavaFX.
+
 To run the UI from source, compile the front end once, then start it:
 
 #+begin_example
@@ -97,6 +103,11 @@ $ clojure -M:run
 
 For a headless server, run =clojure -M:run --ui= instead and open the printed
 URL yourself. =--ui= never starts JavaFX or opens a browser.
+
+For startup measurements, set =SWITCHFIELD_STARTUP_TIMING=1= before launching.
+It prints elapsed JVM times to stderr for the splash, Clojure loading, project
+selection, and UI readiness. Ordinary launches print no timing events. See
+[[file:docs/startup-performance.md][startup measurements and reproduction commands]].
 
 The native regression tests use disposable Git projects and preferences. After
 compiling the frontend, run them on a graphical desktop with:

@@ -254,7 +254,7 @@
     (git/initialize! other)
     (check! (= :ok (:process (harness/start
                               ["git" "-c" "user.name=Test" "-c" "user.email=test@example.invalid"
-                               "commit" "--allow-empty" "-qm" "init"] other))) "fixture init failed")
+                               "-c" "commit.gpgsign=false" "commit" "--allow-empty" "-qm" "init"] other))) "fixture init failed")
     (.clear (.node preferences "recent-projects"))
     (doseq [path (reverse (case phase
                            "projects" [root other plain]
