@@ -1,0 +1,24 @@
+/* JavaFX Modena looked-up colors, matching the web UI's light/dark palette. */
+.project-dialog.light {
+  -fx-base: #f4f4f6;
+  -fx-background: #ffffff;
+  -fx-control-inner-background: #ffffff;
+  -fx-control-inner-background-alt: #f4f4f6;
+  -fx-text-base-color: #1a1a1a;
+  -fx-text-background-color: #1a1a1a;
+  -fx-accent: #4a4ae0;
+  -fx-focus-color: #4a4ae0;
+}
+.project-dialog.dark {
+  -fx-base: #24242b;
+  -fx-background: #16161a;
+  -fx-control-inner-background: #24242b;
+  -fx-control-inner-background-alt: #16161a;
+  -fx-text-base-color: #e8e8ec;
+  -fx-text-background-color: #e8e8ec;
+  -fx-accent: #8a8aff;
+  -fx-focus-color: #8a8aff;
+}
+.project-dialog .list-cell { -fx-text-fill: -fx-text-base-color; }
+.project-dialog .list-cell:filled:selected { -fx-text-fill: -fx-selection-bar-text; }
+.project-dialog .label { -fx-text-fill: -fx-text-background-color; }

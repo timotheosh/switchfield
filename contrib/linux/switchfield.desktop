@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Switchfield
+Comment=Build and run agent pipelines
+Exec=java -jar "/absolute/path/to/switchfield.jar"
+Icon=switchfield
+Terminal=false
+Categories=Development;

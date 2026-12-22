@@ -6,6 +6,7 @@
 (def lib 'net.clojars.selfdidactic/switchfield)
 (def version app-version/program-version)
 (def main 'selfdidactic.switchfield)
+(def launcher-main 'selfdidactic.Launcher)
 (def class-dir "target/classes")
 
 (defn test "Run all the tests." [opts]
@@ -20,14 +21,22 @@
 
 (defn- uber-opts [opts]
   (assoc opts
-         :lib lib :main main
-         :uber-file (format "target/%s-%s.jar" lib version)
+         :lib lib :main launcher-main
+         :uber-file (format "target/%s.jar" lib)
          ;; Datalevin needs these opened; `java -jar` has no jvm-opts of its own.
          :manifest {"Add-Opens" "java.base/java.nio java.base/sun.nio.ch"}
          :basis (b/create-basis {})
          :class-dir class-dir
          :src-dirs ["src"]
-         :ns-compile [main]))
+         :ns-compile [main 'selfdidactic.cli]))
+
+(defn compile-java
+  "Compile the early launcher without starting JavaFX or loading the application."
+  [opts]
+  (b/javac {:src-dirs ["src-java"] :class-dir (or (:class-dir opts) class-dir)
+            :basis (or (:basis opts) (b/create-basis {}))
+            :javac-opts ["--release" "17" "-proc:none"]})
+  opts)
 
 (defn ci "Run the CI pipeline of tests (and build the uberjar)." [opts]
   (test opts)
@@ -39,6 +48,7 @@
   (let [opts (uber-opts opts)]
     (println "\nCopying source...")
     (b/copy-dir {:src-dirs ["resources" "src"] :target-dir class-dir})
+    (compile-java opts)
     (println (str "\nCompiling " main "..."))
     (b/compile-clj opts)
     (println "\nBuilding JAR..." (:uber-file opts))
