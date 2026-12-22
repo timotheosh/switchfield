@@ -383,8 +383,8 @@
 
 (defn open-desktop!
   "Load JavaFX only for desktop startup; headless/CLI paths need no GUI toolkit."
-  [url]
-  ((requiring-resolve 'selfdidactic.ui.desktop/open!) url))
+  []
+  ((requiring-resolve 'selfdidactic.ui.desktop/open!)))
 
 (defn- desktop-error [error]
   (error-response (str "Unable to open the desktop UI: " (ex-message error)
@@ -392,12 +392,7 @@
 
 (defn- desktop-response! []
   (try
-    (let [root (git/toplevel ".")
-          {:keys [port stop]} (server/start! {:root root :cli-args [] :port 0})]
-      (try
-        (open-desktop! (str "http://127.0.0.1:" port "/"))
-        {:exit-code 0}
-        (finally (stop))))
+    (do (open-desktop!) {:exit-code 0})
     (catch Exception error (desktop-error error))
     (catch LinkageError error (desktop-error error))))
 
@@ -444,10 +439,12 @@
 (defn run-cli!
   "Run the CLI without terminating the JVM, returning its exit code."
   [args]
-  (let [command (parse-command args)
-        response (-> (if (= :run (:kind command))
-                       (resolve-configured! command)
-                       command)
-                     execute-command!)]
+  (let [response (if-let [problem (git/startup-problem)]
+                   (error-response problem)
+                   (let [command (parse-command args)]
+                     (-> (if (= :run (:kind command))
+                           (resolve-configured! command)
+                           command)
+                         execute-command!)))]
     (emit-response! response)
     (:exit-code response)))

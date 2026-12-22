@@ -53,6 +53,20 @@
   [dir]
   (git-line dir "rev-parse" "--show-toplevel"))
 
+(defn startup-problem
+  "Check the external Git dependency before any Switchfield mode starts."
+  []
+  (let [{:keys [process err]} (harness/start ["git" "--version"] "." {:timeout-ms 5000})]
+    (when-not (= :ok process)
+      (if (= :harness-error process)
+        "Git could not be found or started on PATH. Install Git and make sure git is on PATH before starting Switchfield."
+        (str "Git could not be started: " (str/trim (or err "")))))))
+
+(defn initialize!
+  "Initialize the selected folder only after the desktop user has confirmed."
+  [dir]
+  (git! dir {} "init"))
+
 (defn branch
   "The current branch name, or nil on a detached HEAD."
   [dir]

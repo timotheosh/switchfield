@@ -20,6 +20,7 @@
   (r/atom (desktop-model/theme-choice
            (try (.getItem js/localStorage theme-key) (catch :default _ nil)))))
 (defonce ^:private desktop-system-theme (atom nil))
+(defonce ^:private project-picker-available? (r/atom false))
 
 (defn- apply-theme! []
   (let [t @selected-theme
@@ -72,6 +73,7 @@
 ;; A narrow bridge used only by the JavaFX window, including release builds.
 (goog/exportSymbol "switchfieldDesktop"
                    (js-obj "setAppearance" set-desktop-appearance!
+                           "enableProjectPicker" #(reset! project-picker-available? true)
                            "prepareClose" prepare-desktop-close!))
 
 (defn- context-bar
@@ -95,6 +97,10 @@
     [:main
      [:div.top
       [:h1 "switchfield" (when (:branch view) [:span.muted (str " " (:branch view))])]
+      (when @project-picker-available?
+        [:button {:on-click #(try (js-invoke (aget js/window "switchfieldDesktopHost") "openProject")
+                                 (catch :default error (state/fail! error)))}
+         "Open project…"])
       [theme-select]]
      (when-let [{:keys [msg yes]} (:confirm @state/app)]
        [:div.node {:role "alertdialog"}

@@ -51,7 +51,11 @@
       (io/make-parents (io/file root ".switchfield/pipelines.edn"))
       (spit (io/file root ".switchfield/pipelines.edn")
             "{:pipelines {:sample {:steps [{:command {:args [\"true\"]}}]}} :agents {:review-agent {:harness :hermes :model \"test\" :prompt :p}} :prompts {:p {:path \"p.md\"}}}")
-      (doseq [phase ["save-close" "reopen" "failed-close" "blur-close"]]
+      (doseq [[phase probe] (concat
+                             (map #(vector % "selfdidactic.ui.desktop-probe")
+                                  ["save-close" "reopen" "failed-close" "blur-close"])
+                             (map #(vector % "selfdidactic.ui.project-probe")
+                                  ["projects" "last" "unavailable" "empty"]))]
         (testing phase
           (let [result (harness/start
                         [java (str "-Duser.home=" root "/home")
@@ -59,7 +63,7 @@
                          "--add-opens=java.base/java.nio=ALL-UNNAMED"
                          "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
                          "-cp" (System/getProperty "java.class.path")
-                         "clojure.main" "-m" "selfdidactic.ui.desktop-probe" root phase]
-                        cwd {:timeout-ms 60000})]
+                         "clojure.main" "-m" probe root phase]
+                        cwd {:timeout-ms 90000})]
             (is (= :ok (:process result)) (pr-str result))
             (is (str/includes? (:out result) "DESKTOP_PROBE_OK") (pr-str result))))))))

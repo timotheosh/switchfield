@@ -376,33 +376,32 @@
   (is (= :ui (:kind (sut/resolve-command
                      (sut/parse-command ["--ui" "-c" "x.toml" "--spec=s.md" "--allow-dirty" "--headless"]) {})))))
 
-(deftest desktop-startup-and-cleanup
+(deftest desktop-startup-is-delegated-without-resolving-the-current-project
   (is (= {:kind :desktop} (sut/parse-command [])))
   (doseq [failure [nil (ex-info "window failed" {}) (UnsatisfiedLinkError. "missing graphics library")]]
-    (let [calls (atom [])]
+    (let [calls (atom 0)]
       (with-redefs [config/load-config! (fn [_] (throw (AssertionError. "desktop startup needs no specification config")))
-                    git/toplevel (constantly "/project")
-                    server/start! (fn [opts]
-                                    (swap! calls conj opts)
-                                    {:port 12345 :stop #(swap! calls conj :stopped)})
-                    sut/open-desktop! (fn [url]
-                                        (swap! calls conj url)
+                    git/toplevel (fn [_] (throw (AssertionError. "desktop chooses the project")))
+                    server/start! (fn [_] (throw (AssertionError. "desktop owns its servers")))
+                    sut/open-desktop! (fn []
+                                        (swap! calls inc)
                                         (when failure (throw failure)))]
         (let [result (run-cli [])]
-          (is (= [{:root "/project" :cli-args [] :port 0}
-                  "http://127.0.0.1:12345/" :stopped] @calls))
+          (is (= 1 @calls))
           (is (= (if failure 1 0) (:exit-code result)))
           (is (= "" (:stdout result)))
           (if failure
             (is (str/includes? (:stderr result) "Use --ui"))
             (is (= "" (:stderr result)))))))))
 
-(deftest desktop-outside-a-project-reports-the-problem
-  (with-redefs [git/toplevel (fn [_] (throw (ex-info "not a git repository" {})))
-                server/start! (fn [_] (throw (AssertionError. "must not start without a project")))]
-    (let [result (run-cli [])]
-      (is (= 1 (:exit-code result)))
-      (is (str/includes? (:stderr result) "not a git repository")))))
+(deftest missing-git-stops-every-startup-mode
+  (with-redefs [git/startup-problem (constantly "Git is not on PATH. Install Git before starting Switchfield.")
+                sut/open-desktop! (fn [] (throw (AssertionError. "must not open without Git")))
+                sut/parse-command (fn [_] (throw (AssertionError. "Git is checked before parsing/configuration")))]
+    (doseq [args [[] ["--ui"] ["--help"] ["--version"] ["--pipeline" "dev"]]]
+      (let [result (run-cli args)]
+        (is (= 1 (:exit-code result)))
+        (is (str/includes? (:stderr result) "Git is not on PATH"))))))
 
 (deftest explicit-ui-remains-a-blocking-headless-server
   (let [started (promise)]
