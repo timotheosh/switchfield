@@ -1,7 +1,10 @@
-* selfdidactic/switchfield
+* switchfield
 :PROPERTIES:
-:CUSTOM_ID: selfdidacticswitchfield
+:CUSTOM_ID: switchfield
 :END:
+
+#+ATTR_HTML: :width 400 :alt Switchfield splash screen
+[[file:resources/switchfield.png]]
 
 Switchfield provides a Clojure CLI and a desktop window for its web UI.
 Specifications may use Markdown or Org format.
@@ -11,7 +14,7 @@ Specifications may use Markdown or Org format.
 :CUSTOM_ID: installation
 :END:
 Clone or download the project from
-https://github.com/selfdidactic/switchfield and install Clojure CLI.
+[[https://github.com/timotheosh/switchfield][switchfield]] and install Clojure CLI.
 
 ** Usage
 :PROPERTIES:
@@ -125,8 +128,8 @@ $ SWITCHFIELD_TEST_DESKTOP=1 clojure -M:test -e "(require 'selfdidactic.ui.deskt
 Then run the same CLI from the generated jar:
 
 #+begin_example
-$ java -jar target/net.clojars.selfdidactic/switchfield-0.1.0-SNAPSHOT.jar --spec path/to/spec.org
-$ java -jar target/net.clojars.selfdidactic/switchfield-0.1.0-SNAPSHOT.jar --version
+$ java -jar target/net.clojars.selfdidactic/switchfield.jar --spec path/to/spec.org
+$ java -jar target/net.clojars.selfdidactic/switchfield.jar --version
 switchfield 0.1.0-SNAPSHOT
 #+end_example
 
@@ -561,7 +564,7 @@ running:
 
 #+begin_example
 $ cd /path/to/other-repo
-$ java -jar /path/to/switchfield/target/net.clojars.selfdidactic/switchfield-0.1.0-SNAPSHOT.jar --ui --ui-port 7793
+$ java -jar /path/to/switchfield/target/net.clojars.selfdidactic/switchfield.jar --ui --ui-port 7793
 #+end_example
 
 =--ui= passes only =--config=, =--spec= (relative paths made absolute) and

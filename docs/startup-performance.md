@@ -27,7 +27,7 @@ A separate source probe isolated **14.64 s in `datalevin.core`**, followed by 0.
 For the packaged entry point:
 
 ```sh
-SWITCHFIELD_STARTUP_TIMING=1 java -jar target/net.clojars.selfdidactic/switchfield-0.1.0-SNAPSHOT.jar
+SWITCHFIELD_STARTUP_TIMING=1 java -jar target/net.clojars.selfdidactic/switchfield.jar
 ```
 
 For the normal source entry point:
@@ -50,6 +50,6 @@ For the same probe against a built JAR, use its classpath rather than the source
 ```sh
 java --add-opens=java.base/java.nio=ALL-UNNAMED \
   --add-opens=java.base/sun.nio.ch=ALL-UNNAMED \
-  -cp target/net.clojars.selfdidactic/switchfield-0.1.0-SNAPSHOT.jar \
+  -cp target/net.clojars.selfdidactic/switchfield.jar \
   clojure.main dev/startup_profile.clj
 ```

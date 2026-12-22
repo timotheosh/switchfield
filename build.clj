@@ -22,7 +22,7 @@
 (defn- uber-opts [opts]
   (assoc opts
          :lib lib :main launcher-main
-         :uber-file (format "target/%s-%s.jar" lib version)
+         :uber-file (format "target/%s.jar" lib)
          ;; Datalevin needs these opened; `java -jar` has no jvm-opts of its own.
          :manifest {"Add-Opens" "java.base/java.nio java.base/sun.nio.ch"}
          :basis (b/create-basis {})

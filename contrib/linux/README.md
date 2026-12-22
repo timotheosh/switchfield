@@ -2,12 +2,18 @@
 
 This is a desktop entry template, not an installer or package.
 
-Copy `switchfield.desktop` wherever you keep desktop entries (usually
-`~/.local/share/applications/`). Edit its `Exec` line to point to your built
-Switchfield JAR and its `Icon` line to the absolute path of
-[`resources/icons/switchfield.png`](../../resources/icons/switchfield.png).
-You can copy that PNG elsewhere; update the path accordingly. Keep quotes
-around the JAR path if it contains spaces. `Icon` paths do not use quotes.
+Copy `switchfield.desktop` to `$XDG_DATA_HOME/applications/` and
+[`switchfield.png`](switchfield.png) to
+`$XDG_DATA_HOME/icons/hicolor/512x512/apps/switchfield.png`.
+When `XDG_DATA_HOME` is unset or empty, use `~/.local/share` instead.
+Create the directories if necessary. The PNG is a copy of the bundled
+`resources/icons/switchfield.png`.
+
+Edit the desktop file's `Exec` line to point to your built Switchfield JAR.
+Keep quotes around the JAR path if it contains spaces. Leave `Icon=switchfield`
+unchanged: the desktop resolves that name through its icon theme search path,
+without a full path or `.png` extension. If you keep the icon outside those
+directories, an absolute path in `Icon` remains an alternative.
 Java and Git must be available on the desktop session's `PATH`.
 
 Launching this entry uses the normal no-argument startup. `--ui` continues

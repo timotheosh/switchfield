@@ -3,6 +3,6 @@ Type=Application
 Name=Switchfield
 Comment=Build and run agent pipelines
 Exec=java -jar "/absolute/path/to/switchfield.jar"
-Icon=/absolute/path/to/switchfield.png
+Icon=switchfield
 Terminal=false
 Categories=Development;
