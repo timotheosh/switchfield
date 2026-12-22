@@ -7,7 +7,8 @@
             [selfdidactic.ui.drafts :as drafts]
             [selfdidactic.ui.timetable-service :as service])
   (:import [javafx.application Platform]
-           [javafx.stage Window WindowEvent]))
+           [javafx.stage Window WindowEvent]
+           [javafx.scene.web WebView]))
 
 (defn- check! [value message]
   (when-not value (throw (ex-info message {}))))
@@ -51,7 +52,7 @@
               (fn []
                 (try
                   (fx! (fn []
-                         (when-let [window (first (Window/getWindows))]
+                         (when-let [window (first (filter #(instance? WebView (.getRoot (.getScene %))) (Window/getWindows)))]
                            (reset! stage window)
                            (reset! engine (.getEngine (.getRoot (.getScene window)))))
                          (and @engine (= true (.executeScript @engine

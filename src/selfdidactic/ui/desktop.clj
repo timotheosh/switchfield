@@ -16,11 +16,12 @@
            [javafx.concurrent Worker$State]
            [javafx.event EventHandler]
            [javafx.scene Scene]
+           [javafx.scene.image Image ImageView]
            [javafx.scene.control Alert Alert$AlertType Button ButtonType Label ListView]
-           [javafx.scene.layout VBox HBox]
+           [javafx.scene.layout VBox HBox StackPane]
            [javafx.geometry Insets]
            [javafx.scene.web WebView]
-           [javafx.stage Stage DirectoryChooser]
+           [javafx.stage Stage StageStyle DirectoryChooser]
            [netscape.javascript JSObject]))
 
 (defn read-theme [^Preferences preferences]
@@ -100,6 +101,34 @@
                       (if stop
                         (background! session stop (fn [_] nil))
                         (finish-session! session)))))))
+
+(defn- finish-startup! [session]
+  (when-let [stage @(:loading session)]
+    (reset! (:loading session) nil)
+    (.hide stage)))
+
+(defn- show-startup! [session]
+  (let [image (with-open [stream (io/input-stream (io/resource "switchfield.png"))]
+                (Image. stream))
+        view (doto (ImageView. image)
+               (.setId "startup-image")
+               (.setPreserveRatio true)
+               (.setFitWidth 480.0)
+               (.setFitHeight 480.0))
+        box (doto (StackPane.)
+              (.setId "startup-loading")
+              (.setStyle "-fx-background-color: white;"))
+        stage (Stage. StageStyle/UNDECORATED)]
+    (.add (.getChildren box) view)
+    (.setTitle stage "Starting Switchfield")
+    (.setScene stage (Scene. box 480 480))
+    (.setResizable stage false)
+    (.setAlwaysOnTop stage true)
+    (register-window! session stage nil)
+    (reset! (:loading session) stage)
+    (.show stage)
+    (.centerOnScreen stage)
+    stage))
 
 (defn- dialog-appearance [session owner]
   (or (some-> owner .getUserData :appearance deref)
@@ -296,7 +325,8 @@
                                   (FXCollections/observableArrayList
                                    ^java.util.Collection
                                    (mapv #(str (.getName (java.io.File. %)) "\n" %) value)))))
-                   (busy! false)))
+                   (busy! false)
+                   (finish-startup! session)))
     stage)))
 
 (defn- confirm-initialize! [stage path]
@@ -367,6 +397,7 @@
                                    (show-window!
                                     session root (str "http://127.0.0.1:" port "/") stop
                                     (fn [stage]
+                                      (finish-startup! session)
                                       (when picker
                                         (reset! (:candidate picker) nil)
                                         (.hide (:stage picker)))
@@ -410,10 +441,8 @@
   "Run desktop project selection and windows in one JavaFX session.
   Detached runs and explicit --ui servers keep their existing lifetimes."
   []
-  (let [preferences (projects/preferences)
-        selection (projects/startup-selection "." (projects/read-recents preferences))
-        session {:preferences preferences :system (system-theme)
-                 :state (atom {:windows {} :pending 0}) :closed (promise)
+  (let [session {:state (atom {:windows {} :pending 0})
+                 :loading (atom nil) :closed (promise)
                  :worker (Executors/newSingleThreadExecutor
                           (reify ThreadFactory
                             (newThread [_ task]
@@ -423,9 +452,22 @@
        (fn []
          (Platform/setImplicitExit false)
          (try
-           (if-let [root (:root selection)]
-             (open-project! session root nil)
-             (show-picker! session (:explanation selection)))
+           (let [loading (show-startup! session)]
+             (background!
+              session
+              (fn []
+                (let [preferences (projects/preferences)]
+                  {:preferences preferences :system (system-theme)
+                   :selection (projects/startup-selection "." (projects/read-recents preferences))}))
+              (fn [{:keys [value error]}]
+                (if error
+                  (deliver (:closed session) error)
+                  (when (.isShowing loading)
+                    (let [session (merge session (dissoc value :selection))
+                          selection (:selection value)]
+                      (if-let [root (:root selection)]
+                        (open-project! session root nil)
+                        (show-picker! session (:explanation selection)))))))))
            (catch Throwable error (deliver (:closed session) error)))))
       (when-let [error @(:closed session)] (throw error))
       (finally

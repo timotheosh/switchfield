@@ -194,11 +194,48 @@
   (check! (str/ends-with? (fx! #(.getTitle original)) other) "New window changed original project")
   (doseq [stage (fx! project-windows)] (fx! #(close-project! stage))))
 
+(defn- loading-window []
+  (first (filter #(.lookup (.getRoot (.getScene %)) "#startup-loading") (Window/getWindows))))
+
+(defn- loading-checks! [phase startup-entered startup-gate data-entered data-gate opened]
+  (await! #(realized? startup-entered))
+  (let [loading (fx! loading-window)]
+    (check! loading "startup work ran before the loading image was shown")
+    (fx! (fn []
+           (let [view (.lookup (.getRoot (.getScene loading)) "#startup-image")
+                 image (.getImage view)]
+             (check! (.isPreserveRatio view) "loading image aspect ratio was changed")
+             (check! (and (not (.isError image)) (pos? (.getWidth image)) (pos? (.getHeight image)))
+                     "bundled loading image did not load"))))
+    (check! (empty? @opened) "project server started before project selection completed")
+    (when (= phase "loading-cancel") (fx! #(.close loading)))
+    (deliver startup-gate true)
+    (case phase
+      "loading-project"
+      (do
+        (await! #(realized? data-entered))
+        (check! (fx! #(.isShowing loading)) "loading screen vanished before project data was ready")
+        (deliver data-gate true)
+        (await! #(fx! (fn [] (some loaded? (project-windows)))))
+        (await! #(fx! (fn [] (nil? (loading-window)))))
+        (fx! #(close-project! (first (project-windows)))))
+      "loading-picker"
+      (let [p (ready-picker!)]
+        (check! (fx! #(nil? (loading-window))) "loading screen remained over the ready picker")
+        (fx! #(.fire (.lookup (.getRoot (.getScene p)) "#cancel-picker"))))
+      ;; Cancelling must not open a project; errors must terminate startup.
+      (check! (empty? @opened) "cancelled/failed startup opened a project"))))
+
 (defn -main [root phase]
   (let [other (temp-dir)
         plain (temp-dir)
         missing (str plain "/missing")
         preferences (projects/preferences)
+        loading-phase? (str/starts-with? phase "loading-")
+        startup-entered (promise)
+        startup-gate (promise)
+        data-entered (promise)
+        data-gate (promise)
         original-selection projects/startup-selection
         original-start server/start!
         original-preflight git/startup-problem
@@ -231,12 +268,16 @@
            (fn []
              (try
                (await! #(try (fx! (fn [] true)) (catch IllegalStateException _ false)))
-               (if (#{"empty" "unavailable"} phase)
+               (cond
+                 loading-phase?
+                 (loading-checks! phase startup-entered startup-gate data-entered data-gate opened)
+                 (#{"empty" "unavailable"} phase)
                  (let [p (ready-picker!)]
                    (check! (empty? @opened) "picker startup created a server")
                    (when (= "unavailable" phase)
                      (check! (str/includes? (message) missing) "missing last project was not explained"))
                    (fx! #(.fire (.lookup (.getRoot (.getScene p)) "#cancel-picker"))))
+                 :else
                  (do
                    (await! #(fx! (fn [] (some loaded? (project-windows)))))
                    (let [original (fx! #(first (project-windows)))
@@ -303,14 +344,26 @@
                  (reset! error failure)
                  (try (fx! #(doseq [window (vec (Window/getWindows))] (.hide window)))
                       (catch Throwable _ nil)))
-               (finally (deliver done true))))
+               (finally
+                 (deliver startup-gate true)
+                 (deliver data-gate true)
+                 (deliver done true))))
            "project-picker-test")]
       (.setDaemon driver true)
       (.start driver)
-      (let [code (with-redefs [projects/startup-selection (fn [_ paths]
-                                                          (original-selection (if (#{"projects" "window-choice"} phase) root plain) paths))
+      (let [code (with-redefs [projects/startup-selection
+                              (fn [_ paths]
+                                (when loading-phase?
+                                  (check! (not (Platform/isFxApplicationThread)) "startup lookup blocked the FX thread")
+                                  (deliver startup-entered true)
+                                  @startup-gate
+                                  (when (= phase "loading-error") (throw (ex-info "test startup failure" {}))))
+                                (original-selection (if (#{"projects" "window-choice" "loading-project"} phase) root plain) paths))
                               git/startup-problem (fn [] (if @missing-git? "Git is not on PATH." (original-preflight)))
                               service/view (fn [path branch]
+                                             (when (and (= phase "loading-project") (= path root))
+                                               (deliver data-entered true)
+                                               @data-gate)
                                              (if (and @fail-data? (= path other))
                                                {:error :test-project-data-failure}
                                                (original-view path branch)))
@@ -330,7 +383,7 @@
         (try
           (check! (deref done 5000 false) "project driver did not finish")
           (when @error (throw @error))
-          (check! (zero? code) (str "desktop exit " code))
+          (check! (= (if (= phase "loading-error") 1 0) code) (str "desktop exit " code))
           (check! (= (count @opened) (count @stopped)) "server leaked after windows closed")
           (println "DESKTOP_PROBE_OK" phase)
           (shutdown-agents)

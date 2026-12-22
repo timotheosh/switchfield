@@ -6,6 +6,17 @@
             [selfdidactic.ui.desktop :as desktop]
             [selfdidactic.ui.desktop-model :as model]))
 
+(deftest bundled-startup-artwork
+  (let [resource (io/resource "switchfield.png")]
+    (is (some? resource))
+    (when resource
+      (with-open [stream (io/input-stream resource)]
+        (let [image (javax.imageio.ImageIO/read stream)]
+          (is (some? image))
+          (when image
+            (is (pos? (.getWidth image)))
+            (is (pos? (.getHeight image)))))))))
+
 (deftest desktop-close-decisions
   (is (nil? (model/close-problem nil)))
   (is (nil? (model/close-problem {:dirty? false})))
@@ -55,7 +66,8 @@
                              (map #(vector % "selfdidactic.ui.desktop-probe")
                                   ["save-close" "reopen" "failed-close" "blur-close"])
                              (map #(vector % "selfdidactic.ui.project-probe")
-                                  ["projects" "last" "unavailable" "empty" "window-choice"]))]
+                                  ["projects" "last" "unavailable" "empty" "window-choice"
+                                   "loading-project" "loading-picker" "loading-cancel" "loading-error"]))]
         (testing phase
           (let [result (harness/start
                         [java (str "-Duser.home=" root "/home")
