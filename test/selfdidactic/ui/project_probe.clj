@@ -18,6 +18,10 @@
 (defn- check! [value message]
   (when-not value (throw (ex-info message {}))))
 
+(defn- check-icons! [stage]
+  (check! (= [16.0 32.0 48.0 64.0 128.0 256.0]
+             (mapv #(.getWidth %) (.getIcons stage))) "window icons are missing or duplicated"))
+
 (defn- fx! [f]
   (let [result (promise)]
     (Platform/runLater #(try (deliver result {:value (f)})
@@ -55,7 +59,7 @@
 (defn- ready-picker! []
   (await! #(fx! (fn [] (when-let [p (picker)]
                          (not (.isDisabled (.lookup (.getRoot (.getScene p)) "#open-folder")))))))
-  (fx! picker))
+  (fx! #(let [stage (picker)] (check-icons! stage) stage)))
 
 (defn- select-recent! [path]
   (let [p (ready-picker!)]
@@ -87,6 +91,7 @@
   (fx! (fn []
          (let [dialog (first (filter #(= "Initialize Git repository?" (.getTitle %)) (Window/getWindows)))
                pane (.getRoot (.getScene dialog))]
+           (check-icons! dialog)
            (check! (str/includes? (.getContentText pane) "git init") "initialization command is not explained")
            (.fire (.lookupButton pane button))))))
 
@@ -96,6 +101,7 @@
          (let [window (first (filter #(= "Open project" (.getTitle %)) (Window/getWindows)))
                pane (.getRoot (.getScene window))
                button (first (filter #(= text (.getText %)) (.getButtonTypes pane)))]
+           (check-icons! window)
            (check! button (str "missing window choice: " text))
            (.fire (.lookupButton pane button))))))
 

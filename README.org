@@ -104,6 +104,12 @@ $ clojure -M:run
 For a headless server, run =clojure -M:run --ui= instead and open the printed
 URL yourself. =--ui= never starts JavaFX or opens a browser.
 
+JavaFX windows use the circuit mark from the loading graphic as their icon.
+For a Linux application-menu entry, edit the paths in
+[[file:contrib/linux/switchfield.desktop][the desktop file template]]; the
+[[file:contrib/linux/README.md][Linux icon instructions]] explain which PNG to copy.
+These files do not install or register anything automatically.
+
 For startup measurements, set =SWITCHFIELD_STARTUP_TIMING=1= before launching.
 It prints elapsed JVM times to stderr for the splash, Clojure loading, project
 selection, and UI readiness. Ordinary launches print no timing events. See

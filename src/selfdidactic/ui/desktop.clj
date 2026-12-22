@@ -73,6 +73,20 @@
 
 (declare show-picker! open-project!)
 
+(def ^:private window-icons
+  ;; Loaded on first window creation, never on the headless CLI path.
+  (delay
+    (mapv (fn [size]
+            (with-open [stream (io/input-stream (io/resource (str "icons/switchfield-" size ".png")))]
+              (let [image (Image. stream)]
+                (when (.isError image)
+                  (throw (ex-info "Unable to load application icon" {:size size} (.getException image))))
+                image)))
+          [16 32 48 64 128 256])))
+
+(defn- set-window-icons! [^Stage stage]
+  (.setAll (.getIcons stage) ^java.util.Collection @window-icons))
+
 (defn- finish-session! [session]
   (when (and (empty? (:windows @(:state session)))
              (zero? (:pending @(:state session))))
@@ -121,6 +135,7 @@
               (.setId "startup-loading")
               (.setStyle "-fx-background-color: white;"))
         stage (Stage. StageStyle/UNDECORATED)]
+    (set-window-icons! stage)
     (.add (.getChildren box) view)
     (.setTitle stage "Starting Switchfield")
     (.setScene stage (Scene. box 480 480))
@@ -151,6 +166,10 @@
                 (.initOwner owner)
                 (.setTitle title)
                 (.setContentText text))]
+    (.setOnShowing alert
+                   (reify EventHandler
+                     (handle [_ _]
+                       (set-window-icons! (.getWindow (.getScene (.getDialogPane alert)))))))
     (when-let [appearance (some-> owner .getUserData :appearance deref)]
       (apply-native-theme! (.getDialogPane alert) appearance))
     alert))
@@ -205,6 +224,7 @@
                    (reset! completion nil)
                    (done error))))
         install! (fn []
+                   (set-window-icons! stage)
                    (when-let [old-listener (:focus-listener (.getUserData stage))]
                      (.removeListener (.focusedProperty stage) ^ChangeListener old-listener))
                    (.setTitle stage (str "switchfield — " root))
@@ -277,6 +297,7 @@
                 :candidate (atom nil)}
         select! (fn [path] (when path (open-project! session path picker)))
         box (VBox. 12.0)]
+    (set-window-icons! stage)
     (.setId box "project-picker")
     (.setId list-view "recent-projects")
     (.setId folder-button "open-folder")

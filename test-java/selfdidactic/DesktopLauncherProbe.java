@@ -29,6 +29,15 @@ public final class DesktopLauncherProbe {
                             for (Window window : Window.getWindows().toArray(new Window[0])) {
                                 if (window.getScene() == null) continue;
                                 Node root = window.getScene().getRoot();
+                                int[] sizes = {16, 32, 48, 64, 128, 256};
+                                var icons = ((Stage) window).getIcons();
+                                if (icons.size() != sizes.length) throw new AssertionError("Missing window icons");
+                                for (int i = 0; i < sizes.length; i++) {
+                                    if (icons.get(i).isError() || icons.get(i).getWidth() != sizes[i]
+                                            || icons.get(i).getHeight() != sizes[i]) {
+                                        throw new AssertionError("Invalid window icon");
+                                    }
+                                }
                                 if (root.lookup("#startup-loading") != null) {
                                     splashes++;
                                     if (splash.get() == null) splash.set((Stage) window);

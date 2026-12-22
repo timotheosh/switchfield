@@ -1,6 +1,8 @@
 package selfdidactic;
 
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -18,6 +20,20 @@ import javafx.stage.StageStyle;
 public final class DesktopStartup {
     private static final AtomicBoolean CANCELLED = new AtomicBoolean();
     private DesktopStartup() {}
+
+    private static List<Image> loadIcons() throws Exception {
+        List<Image> icons = new ArrayList<>();
+        for (int size : new int[] {16, 32, 48, 64, 128, 256}) {
+            String path = "/icons/switchfield-" + size + ".png";
+            try (InputStream stream = DesktopStartup.class.getResourceAsStream(path)) {
+                if (stream == null) throw new IllegalStateException("Missing " + path);
+                Image image = new Image(stream);
+                if (image.isError()) throw new IllegalStateException("Unable to load " + path, image.getException());
+                icons.add(image);
+            }
+        }
+        return icons;
+    }
 
     public static int run() throws Throwable {
         CountDownLatch finished = new CountDownLatch(1);
@@ -44,6 +60,7 @@ public final class DesktopStartup {
                     box.setId("startup-loading");
                     box.setStyle("-fx-background-color: white;");
                     Stage splash = new Stage(StageStyle.UNDECORATED);
+                    splash.getIcons().setAll(loadIcons());
                     splash.setTitle("Starting Switchfield");
                     splash.setScene(new Scene(box, 480, 480));
                     splash.setResizable(false);

@@ -7,6 +7,25 @@
             [selfdidactic.ui.desktop :as desktop]
             [selfdidactic.ui.desktop-model :as model]))
 
+(deftest bundled-application-icons
+  (doseq [size [16 32 48 64 128 256 512]]
+    (let [resource (io/resource (if (= size 512) "icons/switchfield.png"
+                                  (str "icons/switchfield-" size ".png")))]
+      (is (some? resource))
+      (when resource
+        (with-open [stream (io/input-stream resource)]
+          (let [image (javax.imageio.ImageIO/read stream)]
+            (is (= [size size] [(.getWidth image) (.getHeight image)]))
+            (is (.hasAlpha (.getColorModel image)))
+            ;; At 16px the rounded edge's antialiasing reaches the corner pixel.
+            (is (< (unsigned-bit-shift-right (.getRGB image 0 0) 24) 64))
+            (let [tile (java.awt.Color. (.getRGB image (quot size 2) (quot size 8)) true)]
+              (is (>= (.getAlpha tile) 250) "white tile is opaque")
+              (is (every? #(>= % 245) [(.getRed tile) (.getGreen tile) (.getBlue tile)])
+                  "white tile stays visible on dark themes"))
+            (is (some #(pos? (unsigned-bit-shift-right % 24))
+                      (.getRGB image 0 0 size size nil 0 size)))))))))
+
 (deftest bundled-startup-artwork
   (let [resource (io/resource "switchfield.png")]
     (is (some? resource))
