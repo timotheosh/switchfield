@@ -3,6 +3,8 @@
             [clojure.test :refer [deftest is testing]]
             [selfdidactic.cli :as sut]
             [selfdidactic.config :as config]
+            [selfdidactic.git :as git]
+            [selfdidactic.ui.server :as server]
             [selfdidactic.version :as version])
   (:import [java.io StringWriter]
            [java.nio.charset StandardCharsets]
@@ -215,8 +217,8 @@
 (def ^:private complete {:spec "a.md"})
 
 (defn- run-command
-  [overrides & {:keys [no-args? validate?]}]
-  {:kind :run :usage "USAGE" :no-args? (boolean no-args?)
+  [overrides & {:keys [validate?]}]
+  {:kind :run :usage "USAGE"
    :validate? (boolean validate?) :config-path nil :overrides overrides})
 
 (deftest resolve-command-decision-table
@@ -224,13 +226,6 @@
     (let [r (sut/resolve-command (run-command {} :validate? true) {})]
       (is (= :missing-keys (:kind r)))
       (is (str/includes? (:message r) "spec: --spec or `spec` in the config file"))))
-  (testing "1. row order: --validate beats no-args/other args"
-    (is (= :missing-keys
-           (:kind (sut/resolve-command
-                   (run-command {} :validate? true :no-args? true) {})))))
-  (testing "2. missing keys + no args"
-    (is (= {:kind :help :usage "USAGE"}
-           (sut/resolve-command (run-command {} :no-args? true) {}))))
   (testing "3. missing keys + other args"
     (let [r (sut/resolve-command (run-command {}) {})]
       (is (= :usage-error (:kind r)))
@@ -243,23 +238,15 @@
             :source "--spec"}
            (sut/resolve-command (run-command {:spec "b.md"} :validate? true)
                                 complete))))
-  (testing "5. complete config shows, from file, CLI, or no args"
+  (testing "5. complete config shows, from file or CLI"
     (is (= {:kind :show :config complete}
-           (sut/resolve-command (run-command {} :no-args? true) complete)))
+           (sut/resolve-command (run-command {}) complete)))
     (is (= {:kind :show :config complete}
            (sut/resolve-command (run-command {:spec "a.md"}) {})))
     (is (= {:kind :show :config {:spec "b.md"}}
            (sut/resolve-command (run-command {:spec "b.md"}) complete)))))
 
 (deftest run-cli-end-to-end
-  (testing "no args + default config shows the bundled config"
-    (is (= {:exit-code 0
-            :stdout (str (pr-str (config/load-config! nil)) "\n")
-            :stderr ""}
-           (run-cli []))))
-  (testing "no args + empty config prints help"
-    (with-redefs [config/load-config! (constantly {})]
-      (is (= {:exit-code 0 :stdout expected-help :stderr ""} (run-cli [])))))
   (testing "--validate + empty config errors with exit 1"
     (with-redefs [config/load-config! (constantly {})]
       (let [{:keys [exit-code stderr]} (run-cli ["--validate"])]
@@ -388,6 +375,46 @@
   (is (= 65535 (:ui-port (sut/parse-command ["--ui" "--ui-port" "65535"]))))
   (is (= :ui (:kind (sut/resolve-command
                      (sut/parse-command ["--ui" "-c" "x.toml" "--spec=s.md" "--allow-dirty" "--headless"]) {})))))
+
+(deftest desktop-startup-and-cleanup
+  (is (= {:kind :desktop} (sut/parse-command [])))
+  (doseq [failure [nil (ex-info "window failed" {}) (UnsatisfiedLinkError. "missing graphics library")]]
+    (let [calls (atom [])]
+      (with-redefs [config/load-config! (fn [_] (throw (AssertionError. "desktop startup needs no specification config")))
+                    git/toplevel (constantly "/project")
+                    server/start! (fn [opts]
+                                    (swap! calls conj opts)
+                                    {:port 12345 :stop #(swap! calls conj :stopped)})
+                    sut/open-desktop! (fn [url]
+                                        (swap! calls conj url)
+                                        (when failure (throw failure)))]
+        (let [result (run-cli [])]
+          (is (= [{:root "/project" :cli-args [] :port 0}
+                  "http://127.0.0.1:12345/" :stopped] @calls))
+          (is (= (if failure 1 0) (:exit-code result)))
+          (is (= "" (:stdout result)))
+          (if failure
+            (is (str/includes? (:stderr result) "Use --ui"))
+            (is (= "" (:stderr result)))))))))
+
+(deftest desktop-outside-a-project-reports-the-problem
+  (with-redefs [git/toplevel (fn [_] (throw (ex-info "not a git repository" {})))
+                server/start! (fn [_] (throw (AssertionError. "must not start without a project")))]
+    (let [result (run-cli [])]
+      (is (= 1 (:exit-code result)))
+      (is (str/includes? (:stderr result) "not a git repository")))))
+
+(deftest explicit-ui-remains-a-blocking-headless-server
+  (let [started (promise)]
+    (with-redefs [git/toplevel (constantly "/project")
+                  server/start! (fn [opts] (deliver started opts) {:port 9000})
+                  sut/open-desktop! (fn [_] (throw (AssertionError. "--ui must not open JavaFX")))]
+      (let [task (future (run-cli ["--ui" "--ui-port" "9000"]))]
+        (try
+          (is (= {:root "/project" :cli-args ["--ui" "--ui-port" "9000"] :port 9000}
+                 (deref started 5000 :timed-out)))
+          (is (= :still-serving (deref task 100 :still-serving)))
+          (finally (future-cancel task)))))))
 
 (deftest ui-rejects-run-flags
   (doseq [flags [["--restart"] ["--force-unlock"] ["--validate"] ["--generate-agents"]

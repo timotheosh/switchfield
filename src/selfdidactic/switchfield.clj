@@ -3,7 +3,7 @@
   (:require [selfdidactic.cli :as cli]))
 
 (defn -main
-  "Run the non-interactive command-line interface."
+  "Open the desktop UI with no arguments, otherwise run the requested CLI command."
   [& args]
   (let [exit-code (cli/run-cli! args)]
     (when-not (zero? exit-code)
