@@ -742,20 +742,30 @@ $ SWITCHFIELD_TEST_DESKTOP=1 clojure -M:test -e "(require 'selfdidactic.ui.deskt
 ** Releasing
 
 Set =program-version= in =src/selfdidactic/version.clj= to the release version
-and commit the change. Once it is on =master=, create and push the matching tag,
-for example:
+and commit the change. Once it is on =master=, manually publish a release by
+either method:
+
+- GitHub UI: open Releases, choose *Draft a new release*, create or select the
+  matching =v= tag (for example =v0.1.0-beta.1=), target =master=, enter the
+  release notes, mark a beta as a prerelease, and publish it. The workflow
+  attaches the JARs after the builds pass. This requires mutable releases so
+  that assets can be added after publication.
+- GitHub CLI: create and publish the release, for example:
 
 #+begin_example
-$ git tag -a v0.1.0-beta.1 -m "Switchfield 0.1.0-beta.1"
-$ git push origin v0.1.0-beta.1
+$ gh release create v0.1.0-beta.1 --target master --prerelease --generate-notes
 #+end_example
 
 CI runs the test suite on Linux x64, compiles the shared front end once, builds
 the four platform-specific JARs on native runners and smoke-tests each packaged
 JAR's version, JavaFX resources and Datalevin storage. Once all builds succeed,
-CI publishes the four JARs. GitHub supplies the two source archives automatically.
-Tags with a prerelease suffix are published as prereleases. To test the release
-matrix without publishing, run the CI workflow manually from GitHub Actions.
+CI attaches missing JARs to the published release, preserving its notes and
+existing assets. GitHub supplies the two source archives automatically.
+Use =--prerelease= when publishing a beta with =gh=. Pushing tags or merging
+to =master= does not publish releases. Only publishing a release with a
+matching =v= tag triggers this automated attachment of JARs.
+To test the release matrix without publishing, run the CI workflow manually
+from GitHub Actions.
 
 ** Roadmap
 

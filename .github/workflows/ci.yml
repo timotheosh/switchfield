@@ -4,7 +4,8 @@ on:
   pull_request:
   push:
     branches: [master]
-    tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -12,6 +13,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'release' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,14 +34,14 @@ jobs:
       # Runs the tests, compiles the front end, builds the uberjar.
       - run: clojure -T:build ci
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: (github.event_name == 'release' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch'
         with:
           name: switchfield-frontend
           path: resources/public/js/
           if-no-files-found: error
 
   package:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'release' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch'
     needs: build
     strategy:
       fail-fast: false
@@ -101,9 +103,12 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'release' && startsWith(github.ref, 'refs/tags/v')
     needs: package
     runs-on: ubuntu-latest
+    concurrency:
+      group: switchfield-release-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -112,19 +117,29 @@ jobs:
           pattern: switchfield-jar-*
           merge-multiple: true
           path: release-assets
-      - name: Publish GitHub release
+      - name: Attach JARs to GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          args=(--verify-tag --title "$GITHUB_REF_NAME" --generate-notes
-                --notes 'Choose the JAR for your platform. Java 21 and Git are required. Windows support is experimental. Intel macOS is not supported by Datalevin.')
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            args+=(--prerelease)
+          files=(release-assets/switchfield-linux-x64.jar
+                 release-assets/switchfield-linux-arm64.jar
+                 release-assets/switchfield-windows-x64.jar
+                 release-assets/switchfield-macos-arm64.jar)
+          for file in "${files[@]}"; do
+            test -s "$file"
+          done
+
+          # Preserve the manually published release's notes and existing assets.
+          assets=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')
+          missing=()
+          for file in "${files[@]}"; do
+            if ! grep -Fxq -- "${file##*/}" <<< "$assets"; then
+              missing+=("$file")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            gh release upload "$GITHUB_REF_NAME" "${missing[@]}"
+          else
+            echo 'All four JARs are already attached.'
           fi
-          # GitHub automatically supplies the zip and tar.gz source archives.
-          gh release create "$GITHUB_REF_NAME" \
-            release-assets/switchfield-linux-x64.jar \
-            release-assets/switchfield-linux-arm64.jar \
-            release-assets/switchfield-windows-x64.jar \
-            release-assets/switchfield-macos-arm64.jar "${args[@]}"
