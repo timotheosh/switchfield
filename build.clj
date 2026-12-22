@@ -38,13 +38,10 @@
             :javac-opts ["--release" "17" "-proc:none"]})
   opts)
 
-(defn ci "Run the CI pipeline of tests (and build the uberjar)." [opts]
-  (test opts)
-  (b/delete {:path "target"})
-  (println "\nBuilding front end...")
-  (doseq [cmd [["npm" "ci"] ["npx" "shadow-cljs" "release" "app"]]]
-    (when-not (zero? (:exit (b/process {:command-args cmd})))
-      (throw (ex-info "Front-end build failed" {:cmd cmd}))))
+(defn uber "Build the platform's uberjar using an already compiled front end." [opts]
+  (when-not (.isFile (java.io.File. "resources/public/js/main.js"))
+    (throw (ex-info "Compile the front end before building the uberjar" {})))
+  (b/delete {:path class-dir})
   (let [opts (uber-opts opts)]
     (println "\nCopying source...")
     (b/copy-dir {:src-dirs ["resources" "src"] :target-dir class-dir})
@@ -54,3 +51,12 @@
     (println "\nBuilding JAR..." (:uber-file opts))
     (b/uber opts))
   opts)
+
+(defn ci "Run the CI pipeline of tests (and build the uberjar)." [opts]
+  (test opts)
+  (b/delete {:path "target"})
+  (println "\nBuilding front end...")
+  (doseq [cmd [["npm" "ci"] ["npx" "shadow-cljs" "release" "app"]]]
+    (when-not (zero? (:exit (b/process {:command-args cmd})))
+      (throw (ex-info "Front-end build failed" {:cmd cmd}))))
+  (uber opts))

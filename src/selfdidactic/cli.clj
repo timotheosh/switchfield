@@ -56,15 +56,16 @@
    [nil "--[no-]worktree" "run in a new git worktree (the default), or in place"]
    [nil "--restart" "DESTRUCTIVE: discard the unfinished run's progress and the uncommitted work in its working tree, and start over from the first step (history is kept)"]
    [nil "--allow-dirty" "start although the checkout has uncommitted changes"]
-   [nil "--headless" "no progress line on the terminal (log output is unchanged)"]
-   [nil "--ui" "serve the web UI on 127.0.0.1 and block"]
-   [nil "--ui-port PORT" "with --ui: the port to listen on (default 7777)"
+   [nil "--no-progress" "no progress line on the terminal (log output is unchanged)"]
+   [nil "--headless" "serve the web UI on 127.0.0.1 and block without opening a desktop window"]
+   [nil "--port PORT" "with --headless: the port to listen on (default 7777)"
     :parse-fn parse-long :validate [#(and % (<= 1 % 65535)) "must be a number from 1 to 65535"]]])
 
 (def ^:private ui-conflicts
-  "Options a --ui server must not pass on to the runs it starts."
+  "Options a --headless server must not pass on to the runs it starts."
   [[:restart "--restart"] [:force-unlock "--force-unlock"] [:validate "--validate"]
-   [:generate-agents "--generate-agents"] [:existing "--existing"] [:pipeline "--pipeline"]])
+   [:generate-agents "--generate-agents"] [:existing "--existing"] [:pipeline "--pipeline"]
+   [:no-progress "--no-progress"]])
 
 (defn- ui-conflict-flags [options]
   (concat (for [[k flag] ui-conflicts :when (some? (get options k))] flag)
@@ -135,10 +136,13 @@
       (usage-error summary
                    ["Option --spec requires a non-blank path."])
 
-      (and (:ui options) (seq (ui-conflict-flags options)))
+      (and (:headless options) (seq (ui-conflict-flags options)))
       (usage-error summary
-                   [(str "Option --ui cannot be combined with " (str/join ", " (ui-conflict-flags options))
+                   [(str "Option --headless cannot be combined with " (str/join ", " (ui-conflict-flags options))
                          "; the UI passes only --config, --spec and --allow-dirty on to the runs it starts.")])
+
+      (and (:port options) (not (:headless options)))
+      (usage-error summary ["Option --port requires --headless."])
 
       (empty? args)
       {:kind :desktop}
@@ -147,8 +151,8 @@
       {:kind :run
        :usage (usage summary)
        :args (vec args)
-       :ui? (boolean (:ui options))
-       :ui-port (or (:ui-port options) 7777)
+       :headless? (boolean (:headless options))
+       :port (or (:port options) 7777)
        :validate? (boolean (:validate options))
        :config-path (:config options)
        :pipeline (:pipeline options)
@@ -158,14 +162,14 @@
        :worktree (:worktree options)
        :restart? (boolean (:restart options))
        :allow-dirty? (boolean (:allow-dirty options))
-       :headless? (boolean (:headless options))
+       :no-progress? (boolean (:no-progress options))
        :overrides (if (seq spec-paths) {:spec (first spec-paths)} {})})))
 
 (defn resolve-command
   "Calculate what to do from a parsed :run command and the file config.
   First matching row wins, top to bottom."
-  [{:keys [usage validate? ui? ui-port args config-path overrides pipeline force-unlock?
-           worktree restart? allow-dirty? headless? generate-agents? existing]}
+  [{:keys [usage validate? headless? port args config-path overrides pipeline force-unlock?
+           worktree restart? allow-dirty? no-progress? generate-agents? existing]}
    file-config]
   (let [config (config/merge-overrides file-config overrides)
         missing (config/missing-keys config/required-keys config)
@@ -175,8 +179,8 @@
                  (config/source-label config-path config/default-resource))]
     (cond
       ;; The UI needs no spec: it works with the bundled config alone.
-      ui?
-      {:kind :ui :port ui-port :cli-args args}
+      headless?
+      {:kind :ui :port port :cli-args args}
 
       (and (seq missing) validate?)
       {:kind :missing-keys :message described}
@@ -204,7 +208,7 @@
        :force-unlock? force-unlock?
        ;; The flag wins over the config file; a worktree is the default.
        :worktree? (if (some? worktree) worktree (get config :worktree true))
-       :restart? restart? :allow-dirty? allow-dirty? :headless? headless?}
+       :restart? restart? :allow-dirty? allow-dirty? :no-progress? no-progress?}
 
       ;; Complete config without --pipeline: describe what would run.
       :else
@@ -311,15 +315,15 @@
                                 trailer)})))
 
 (defn- progress-display
-  "The progress line shows on an interactive terminal unless the run is headless."
-  [headless?]
-  (if (and (not headless?) (System/console))
+  "The progress line shows on an interactive terminal unless explicitly suppressed."
+  [no-progress?]
+  (if (and (not no-progress?) (System/console))
     (progress/display System/err)
     progress/silent))
 
 (defn- run-pipeline!
   "Load the branch's timetable and the specification, then run the pipeline."
-  [{:keys [config pipeline-name force-unlock? worktree? restart? allow-dirty? headless?]}]
+  [{:keys [config pipeline-name force-unlock? worktree? restart? allow-dirty? no-progress?]}]
   (let [root   (git/toplevel ".")
         branch (git/branch root)]
     (if-not branch
@@ -336,7 +340,7 @@
           :root root :branch branch :dir dir
           :force-unlock? force-unlock?
           :worktree? worktree? :restart? restart? :allow-dirty? allow-dirty?
-          :progress (progress-display headless?)})))))
+          :progress (progress-display no-progress?)})))))
 
 (defn- run-pipeline-response!
   [command]
@@ -393,7 +397,7 @@
 
 (defn- desktop-error [error]
   (error-response (str "Unable to open the desktop UI: " (ex-message error)
-                       ". Use --ui to start the headless web server.")))
+                       ". Use --headless to start the headless web server.")))
 
 (defn- desktop-response! [startup-window]
   (try

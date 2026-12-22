@@ -3,9 +3,6 @@
 :CUSTOM_ID: switchfield
 :END:
 
-#+ATTR_HTML: :width 400 :alt Switchfield splash screen
-[[file:resources/switchfield.png]]
-
 Switchfield provides a Clojure CLI and a desktop window for its web UI.
 Specifications may use Markdown or Org format.
 
@@ -13,125 +10,66 @@ Specifications may use Markdown or Org format.
 :PROPERTIES:
 :CUSTOM_ID: installation
 :END:
-Clone or download the project from
-[[https://github.com/timotheosh/switchfield][switchfield]] and install Clojure CLI.
+Download a precompiled JAR for your operating system and architecture from the
+[[https://github.com/timotheosh/switchfield/releases][GitHub releases]] page.
+
+| Platform                   | JAR                            |
+|----------------------------+--------------------------------|
+| Linux (Intel/AMD 64-bit)   | =switchfield-linux-x64.jar=    |
+| Linux (ARM64)             | =switchfield-linux-arm64.jar=  |
+| Windows (Intel/AMD 64-bit) | =switchfield-windows-x64.jar=  |
+| macOS (Apple Silicon)     | =switchfield-macos-arm64.jar=  |
+
+Use Java 21 and Git on =PATH=; Clojure CLI and Node.js are not needed.
+Windows support is experimental. Intel macOS is not supported by the embedded
+Datalevin database's native libraries.
+
+#+begin_example
+$ java -jar switchfield-linux-x64.jar
+#+end_example
+
+For building from source, see [[#development][Development]].
 
 ** Usage
 :PROPERTIES:
 :CUSTOM_ID: usage
 :END:
-Run the CLI from source:
+All examples use the downloaded JAR. Substitute its filename for your platform
+(or rename it to =switchfield.jar= for convenience).
+
+*** Desktop UI
+Launch Switchfield without arguments to open the project UI:
 
 #+begin_example
-$ clojure -M:run --spec path/to/spec.md
-{:spec "path/to/spec.md"}
+$ java -jar switchfield.jar
 #+end_example
 
-The CLI resolves its configuration (see [[#configuration][Configuration]]) and prints the
-resulting complete configuration in EDN. This version does not yet load or
-act on the specification; use =--validate= to check that it can be read.
-Specification files may be =.md=, =.markdown=, or =.org=; extensions are
-matched case-insensitively.
-
-Running without arguments opens the project UI in a JavaFX WebView window:
+*** Headless web UI
+From your Git project's directory, start a local web server without JavaFX:
 
 #+begin_example
-$ clojure -M:run
+$ java -jar /path/to/switchfield.jar --headless
+$ java -jar /path/to/switchfield.jar --headless --port 7793
 #+end_example
 
-The packaged JAR starts through a small Java launcher: it shows the bundled
-Switchfield artwork before loading Clojure and the application. The source
-entry point also defers application loading until the image is visible. It
-closes when the project UI or picker is ready, without a fixed display delay.
+Open the printed URL in your browser (default =http://127.0.0.1:7777=).
+The server listens only on localhost. See [[#web-ui][Web UI]] for details.
 
-This needs a graphical desktop and Java compatible with JavaFX 21 (Java 17
-or later). JavaFX is included as a dependency; no separate browser is needed.
-Startup opens the current Git project if its root contains a =.switchfield=
-directory. Otherwise it opens the last successfully opened project, or shows
-the project picker. If that last project is unavailable, the picker explains why.
-The picker lists recent projects by full path, newest first, and has an
-*Open folder…* button. Existing Git projects do not need a =.switchfield= directory
-to be selected manually or reopened from recents. Recents are stored in the
-user's desktop preferences and updated only after a successful open.
-
-For a folder outside any Git repository, Switchfield asks before running
-=git init= in that folder. Cancelling leaves the folder unloaded and shows a
-message. Switchfield uses the system =git= executable, not a Java Git library;
-every startup mode checks that Git can be started from =PATH= before proceeding.
-
-*Open project…* in the desktop UI opens the picker, then asks whether to use
-*This window*, *New window*, or *Cancel*. This window runs the existing save
-checks, keeps the current project intact if saving or loading fails, and
-switches the window only after the selected project loads successfully. New
-window leaves the current editor intact. There is no remembered window choice,
-duplicate-window detection, or run coordination. A startup picker opens directly
-because there is no existing project window to replace.
-
-The project picker and JavaFX confirmation dialogs follow the active
-*System*, *Light*, or *Dark* appearance. Browser =--ui= mode keeps its existing behavior
-and does not show this native button.
-
-Closing a project window waits for pending UI writes and draft autosave before
-stopping only its UI server. Other windows stay open. The desktop session exits
-when its last window closes. If a draft cannot be saved, the editor remains open
-and reports the error. Active runs retain the existing detached-process behavior.
-
-Desktop theme preferences survive restarts independently of the local server
-port. *System* reads the Linux appearance preference through the desktop portal,
-with GNOME/GTK fallbacks, and refreshes when the window regains focus or System
-is selected. Explicit *Light* and *Dark* choices override that preference.
-
-Build the uberjar:
+*** Command line
+Inspect the version, show help, validate a specification, or run a pipeline:
 
 #+begin_example
-$ clojure -T:build ci
+$ java -jar switchfield.jar --version
+$ java -jar switchfield.jar --help
+$ java -jar /path/to/switchfield.jar --spec path/to/spec.md --validate
+$ java -jar /path/to/switchfield.jar --spec path/to/spec.md --pipeline development
 #+end_example
 
-=ci= also runs =npm ci= and =npx shadow-cljs release app= to compile the web UI
-into the uberjar, so Node and npm are needed to build (not to run the jar). The
-compiled JavaScript (=resources/public/js=) is not committed.
+Specification files may use Markdown (=.md= or =.markdown=) or Org (=.org=).
+Without =--validate= or =--pipeline=, the CLI prints the resolved configuration.
 
-Building and running the desktop UI from source needs a JDK (Java 17 or later).
-The source entry point compiles its small Java launcher on the first desktop
-launch and after Java source changes. Packaged runs need only Java; headless
-source CLI commands do not compile the launcher or start JavaFX.
-
-To run the UI from source, compile the front end once, then start it:
-
-#+begin_example
-$ npm ci
-$ npx shadow-cljs compile app
-$ clojure -M:run
-#+end_example
-
-For a headless server, run =clojure -M:run --ui= instead and open the printed
-URL yourself. =--ui= never starts JavaFX or opens a browser.
-
-JavaFX windows use the circuit mark from the loading graphic as their icon.
-For a Linux application-menu entry, edit the paths in
-[[file:contrib/linux/switchfield.desktop][the desktop file template]]; the
-[[file:contrib/linux/README.md][Linux icon instructions]] explain which PNG to copy.
-These files do not install or register anything automatically.
-
-For startup measurements, set =SWITCHFIELD_STARTUP_TIMING=1= before launching.
-It prints elapsed JVM times to stderr for the splash, Clojure loading, project
-selection, and UI readiness. Ordinary launches print no timing events. See
-[[file:docs/startup-performance.md][startup measurements and reproduction commands]].
-
-The native regression tests use disposable Git projects and preferences. After
-compiling the frontend, run them on a graphical desktop with:
-
-#+begin_example
-$ SWITCHFIELD_TEST_DESKTOP=1 clojure -M:test -e "(require 'selfdidactic.ui.desktop-test) (let [r (clojure.test/run-tests 'selfdidactic.ui.desktop-test)] (System/exit (+ (:fail r) (:error r))))"
-#+end_example
-
-Then run the same CLI from the generated jar:
-
-#+begin_example
-$ java -jar target/net.clojars.selfdidactic/switchfield.jar --spec path/to/spec.org
-$ java -jar target/net.clojars.selfdidactic/switchfield.jar --version
-switchfield 0.1.0-SNAPSHOT
-#+end_example
+#+ATTR_HTML: :width 200 :alt Switchfield splash screen
+[[file:resources/switchfield.png]]
 
 ** Options
 :PROPERTIES:
@@ -150,9 +88,9 @@ switchfield 0.1.0-SNAPSHOT
     --[no-]worktree    run in a new git worktree (the default), or in place
     --restart          DESTRUCTIVE: discard the unfinished run's progress and the uncommitted work in its working tree, and start over from the first step (history is kept)
     --allow-dirty      start although the checkout has uncommitted changes
-    --headless         no progress line on the terminal (log output is unchanged)
-    --ui               serve the web UI on 127.0.0.1 and block
-    --ui-port PORT     with --ui: the port to listen on (default 7777)
+    --no-progress      no progress line on the terminal (log output is unchanged)
+    --headless         serve the web UI on 127.0.0.1 and block without opening a desktop window
+    --port PORT        with --headless: the port to listen on (default 7777)
 #+end_example
 
 Help takes precedence over every other option (even with an unreadable
@@ -245,7 +183,7 @@ data lists the =:problems=.
 :CUSTOM_ID: running-a-pipeline
 :END:
 #+begin_example
-$ clojure -M:run --spec spec.md --pipeline development
+$ java -jar /path/to/switchfield.jar --spec spec.md --pipeline development
 #+end_example
 
 The timetable is read from =<project root>/.switchfield/=, then overridden by
@@ -394,7 +332,7 @@ its files.
 :CUSTOM_ID: generating-agent-profiles
 :END:
 #+begin_example
-$ clojure -M:run --pipeline development --generate-agents
+$ java -jar /path/to/switchfield.jar --pipeline development --generate-agents
 #+end_example
 
 Plugins that use native agent profiles (kiro, opencode) normally write them
@@ -543,13 +481,54 @@ exit codes are in the table above.
 :PROPERTIES:
 :CUSTOM_ID: web-ui
 :END:
-=switchfield= with no arguments opens this same UI in a JavaFX window for the
-current Git project, using an available local port. It changes only how the
-UI opens; pipeline execution, locking and editing rules are unchanged.
+With no arguments, Switchfield opens the UI in a JavaFX window using an
+available local port. Pipeline execution, locking and editing rules are unchanged.
 
-=switchfield --ui= serves a browser UI for editing and running pipelines and
-prints its address (default =http://127.0.0.1:7777=; change the port with
-=--ui-port=). It is a local, single-user tool with no authentication: it binds
+The packaged JAR starts through a small Java launcher: it shows the bundled
+Switchfield artwork before loading Clojure and the application. The source
+entry point also defers application loading until the image is visible. It
+closes when the project UI or picker is ready, without a fixed display delay.
+
+This needs a graphical desktop and Java 21. JavaFX is included as a
+dependency; no separate browser is needed.
+Startup opens the current Git project if its root contains a =.switchfield=
+directory. Otherwise it opens the last successfully opened project, or shows
+the project picker. If that last project is unavailable, the picker explains why.
+The picker lists recent projects by full path, newest first, and has an
+*Open folder…* button. Existing Git projects do not need a =.switchfield= directory
+to be selected manually or reopened from recents. Recents are stored in the
+user's desktop preferences and updated only after a successful open.
+
+For a folder outside any Git repository, Switchfield asks before running
+=git init= in that folder. Cancelling leaves the folder unloaded and shows a
+message. Switchfield uses the system =git= executable, not a Java Git library;
+every startup mode checks that Git can be started from =PATH= before proceeding.
+
+*Open project…* in the desktop UI opens the picker, then asks whether to use
+*This window*, *New window*, or *Cancel*. This window runs the existing save
+checks, keeps the current project intact if saving or loading fails, and
+switches the window only after the selected project loads successfully. New
+window leaves the current editor intact. There is no remembered window choice,
+duplicate-window detection, or run coordination. A startup picker opens directly
+because there is no existing project window to replace.
+
+The project picker and JavaFX confirmation dialogs follow the active
+*System*, *Light*, or *Dark* appearance. Browser =--headless= mode does not
+show this native button.
+
+Closing a project window waits for pending UI writes and draft autosave before
+stopping only its UI server. Other windows stay open. The desktop session exits
+when its last window closes. If a draft cannot be saved, the editor remains open
+and reports the error. Active runs retain the existing detached-process behavior.
+
+Desktop theme preferences survive restarts independently of the local server
+port. *System* reads the Linux appearance preference through the desktop portal,
+with GNOME/GTK fallbacks, and refreshes when the window regains focus or System
+is selected. Explicit *Light* and *Dark* choices override that preference.
+
+=java -jar switchfield.jar --headless= serves a browser UI for editing and
+running pipelines, and prints its address (default =http://127.0.0.1:7777=; change the port with
+=--port=). It is a local, single-user tool with no authentication: it binds
 =127.0.0.1= only, answers 403 to a request whose =Host= header is not
 =127.0.0.1:<port>= or =localhost:<port>=, and answers 415 to a POST whose
 =Content-Type= is not =application/edn= (400 to a malformed request). It works
@@ -558,19 +537,18 @@ every request: the page shows the branch checked out now, every API route
 answers 409 on a detached HEAD, and a change made by a page loaded on another
 branch is refused with 409; the page then reloads and says so.
 
-To use the UI on another repository, build the jar once (=clojure -T:build ci=)
-and start it from inside that repository; give it its own port if another UI is
-running:
+To use the headless UI on another repository, start the downloaded JAR from
+inside that repository; give it its own port if another UI is running:
 
 #+begin_example
 $ cd /path/to/other-repo
-$ java -jar /path/to/switchfield/target/net.clojars.selfdidactic/switchfield.jar --ui --ui-port 7793
+$ java -jar /path/to/switchfield.jar --headless --port 7793
 #+end_example
 
-=--ui= passes only =--config=, =--spec= (relative paths made absolute) and
-=--allow-dirty= on to the runs it starts; =--ui= together with =--restart=,
+=--headless= passes only =--config=, =--spec= (relative paths made absolute) and
+=--allow-dirty= on to the runs it starts; =--headless= together with =--restart=,
 =--force-unlock=, =--validate=, =--generate-agents=, =--existing=,
-=--pipeline=, =--worktree= or =--no-worktree= is a usage error (exit 2).
+=--pipeline=, =--no-progress=, =--worktree= or =--no-worktree= is a usage error (exit 2).
 
 *** Editing
 - The Pipelines tab starts with a list of pipelines (badged repo-wide or branch
@@ -622,7 +600,7 @@ $ java -jar /path/to/switchfield/target/net.clojars.selfdidactic/switchfield.jar
   shape the editor cannot place is refused; make it in Raw EDN.
 
 *** Running
-*Run* starts the CLI as a subprocess (via =clojure.main=, with =--headless=,
+*Run* starts the CLI as a subprocess (via =clojure.main=, with =--no-progress=,
 and for an unfinished run in the saved run's worktree or in-place mode), so the
 lock, resume, =--restart= and exit codes 3, 4 and 5 are the command line's.
 Progress is polled from the run record =.switchfield/<branch>/runs/<run-id>.edn=;
@@ -672,6 +650,7 @@ matching row wins:
 | Situation                                       | Result                                          |
 |-------------------------------------------------+-------------------------------------------------|
 | no arguments                                    | open the current project's UI in JavaFX          |
+| =--headless=                                     | serve the local web UI without JavaFX            |
 | missing keys and =--validate=                   | error listing the keys and how to supply them, exit 1 |
 | missing keys, other arguments                   | usage error listing the missing keys, exit 2    |
 | complete and =--validate=                       | validate the spec, print the configuration, exit 0 |
@@ -701,6 +680,10 @@ matching row wins:
 :CUSTOM_ID: development
 :END:
 
+To build from source, download a source archive or clone
+[[https://github.com/timotheosh/switchfield][switchfield]]. Install Java 21,
+Git, Clojure CLI, Node.js and npm.
+
 Start a REPL in =selfdidactic.cli= (=selfdidactic.switchfield=
 holds =-main=):
 
@@ -720,6 +703,80 @@ Run the complete CI task and rebuild the uberjar:
 #+begin_example
 $ clojure -T:build ci
 #+end_example
+
+=ci= also runs =npm ci= and =npx shadow-cljs release app= to compile the web UI
+into the uberjar, so Node and npm are needed to build (not to run the jar). The
+compiled JavaScript (=resources/public/js=) is not committed.
+
+Building and running the desktop UI from source needs a JDK (Java 21).
+The source entry point compiles its small Java launcher on the first desktop
+launch and after Java source changes. Packaged runs need only Java; headless
+source CLI commands do not compile the launcher or start JavaFX.
+
+To run the UI from source, compile the front end once, then start it:
+
+#+begin_example
+$ npm ci
+$ npx shadow-cljs compile app
+$ clojure -M:run
+#+end_example
+
+JavaFX windows use the circuit mark from the loading graphic as their icon.
+For a Linux application-menu entry, edit the paths in
+[[file:contrib/linux/switchfield.desktop][the desktop file template]]; the
+[[file:contrib/linux/README.md][Linux icon instructions]] explain which PNG to copy.
+These files do not install or register anything automatically.
+
+For startup measurements, set =SWITCHFIELD_STARTUP_TIMING=1= before launching.
+It prints elapsed JVM times to stderr for the splash, Clojure loading, project
+selection, and UI readiness. Ordinary launches print no timing events. See
+[[file:docs/startup-performance.md][startup measurements and reproduction commands]].
+
+The native regression tests use disposable Git projects and preferences. After
+compiling the frontend, run them on a graphical desktop with:
+
+#+begin_example
+$ SWITCHFIELD_TEST_DESKTOP=1 clojure -M:test -e "(require 'selfdidactic.ui.desktop-test) (let [r (clojure.test/run-tests 'selfdidactic.ui.desktop-test)] (System/exit (+ (:fail r) (:error r))))"
+#+end_example
+
+** Releasing
+
+Set =program-version= in =src/selfdidactic/version.clj= to the release version
+and commit the change. Once it is on =master=, manually publish a release by
+either method:
+
+- GitHub UI: open Releases, choose *Draft a new release*, create or select the
+  matching =v= tag (for example =v0.1.0-beta.1=), target =master=, enter the
+  release notes, mark a beta as a prerelease, and publish it. The workflow
+  attaches the JARs after the builds pass. This requires mutable releases so
+  that assets can be added after publication.
+- GitHub CLI: create and publish the release, for example:
+
+#+begin_example
+$ gh release create v0.1.0-beta.1 --target master --prerelease --generate-notes
+#+end_example
+
+CI runs the test suite on Linux x64, compiles the shared front end once, builds
+the four platform-specific JARs on native runners and smoke-tests each packaged
+JAR's version, JavaFX resources and Datalevin storage. Once all builds succeed,
+CI attaches missing JARs to the published release, preserving its notes and
+existing assets. GitHub supplies the two source archives automatically.
+Use =--prerelease= when publishing a beta with =gh=. Pushing tags or merging
+to =master= does not publish releases. Only publishing a release with a
+matching =v= tag triggers this automated attachment of JARs.
+To test the release matrix without publishing, run the CI workflow manually
+from GitHub Actions.
+
+** Roadmap
+
+*** TODO Replace Datalevin with a pure-JVM persistence solution
+
+Retain Datalevin for the beta. Evaluate embedded, transactional Java or Clojure
+database alternatives that do not require platform-specific native libraries or
+a separate database server. Preserve durable execution state, atomic updates,
+run history and resume semantics, and provide a migration path for existing
+Datalevin state. Verify headless operation on FreeBSD and OmniOS as well as the
+current release platforms. JavaFX desktop portability is a separate concern.
 
 ** License
 :PROPERTIES:

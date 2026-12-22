@@ -9,14 +9,15 @@ When `XDG_DATA_HOME` is unset or empty, use `~/.local/share` instead.
 Create the directories if necessary. The PNG is a copy of the bundled
 `resources/icons/switchfield.png`.
 
-Edit the desktop file's `Exec` line to point to your built Switchfield JAR.
+Edit the desktop file's `Exec` line to point to your downloaded Switchfield JAR
+(or one you built locally).
 Keep quotes around the JAR path if it contains spaces. Leave `Icon=switchfield`
 unchanged: the desktop resolves that name through its icon theme search path,
 without a full path or `.png` extension. If you keep the icon outside those
 directories, an absolute path in `Icon` remains an alternative.
 Java and Git must be available on the desktop session's `PATH`.
 
-Launching this entry uses the normal no-argument startup. `--ui` continues
+Launching this entry uses the normal no-argument startup. `--headless` continues
 to start the headless web server. Window and taskbar icon presentation is
 controlled by the desktop environment; Switchfield supplies PNGs at 16,
 32, 48, 64, 128 and 256 pixels to JavaFX. The standalone icon is 512 pixels.
