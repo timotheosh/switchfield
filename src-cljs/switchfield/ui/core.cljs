@@ -2,6 +2,8 @@
   (:require [clojure.string :as str]
             [reagent.core :as r]
             [reagent.dom.client :as rdc]
+            [selfdidactic.ui.desktop-model :as desktop-model]
+            [switchfield.ui.api :as api]
             [switchfield.ui.panels :as panels]
             [switchfield.ui.pipelines :as pipelines]
             [switchfield.ui.raw :as raw]
@@ -14,21 +16,63 @@
 
 (def ^:private theme-key "switchfield-theme")
 
+(defonce ^:private selected-theme
+  (r/atom (desktop-model/theme-choice
+           (try (.getItem js/localStorage theme-key) (catch :default _ nil)))))
+(defonce ^:private desktop-system-theme (atom nil))
+
+(defn- apply-theme! []
+  (let [t @selected-theme
+        effective (if @desktop-system-theme
+                    (desktop-model/effective-theme t @desktop-system-theme)
+                    (when (#{"light" "dark"} t) t))]
+    (if effective
+      (set! (.. js/document -documentElement -dataset -theme) effective)
+      (js-delete (.. js/document -documentElement -dataset) "theme"))))
+
 (defn- set-theme! [t]
-  (if (#{"light" "dark"} t)
-    (do (set! (.. js/document -documentElement -dataset -theme) t)
-        (.setItem js/localStorage theme-key t))
-    (do (js-delete (.. js/document -documentElement -dataset) "theme")
-        (.removeItem js/localStorage theme-key))))
+  (reset! selected-theme (desktop-model/theme-choice t))
+  (apply-theme!)
+  ;; WebView may have no usable local-storage directory. Desktop preferences
+  ;; are saved by the host and do not depend on the server's temporary port.
+  (try
+    (if (= "system" @selected-theme)
+      (.removeItem js/localStorage theme-key)
+      (.setItem js/localStorage theme-key @selected-theme))
+    (catch :default _ nil))
+  (when-let [host (aget js/window "switchfieldDesktopHost")]
+    (try (js-invoke host "saveTheme" @selected-theme)
+         (catch :default error (state/fail! error)))))
 
 (defn- theme-select []
-  (let [cur (r/atom (or (.getItem js/localStorage theme-key) "system"))]
-    (fn []
       [:label.theme "Theme "
-       [:select {:value @cur :on-change #(let [t (.. % -target -value)] (reset! cur t) (set-theme! t))}
+       [:select {:value @selected-theme :on-change #(set-theme! (.. % -target -value))}
         [:option {:value "system"} "System"]
         [:option {:value "light"} "Light"]
-        [:option {:value "dark"} "Dark"]]])))
+        [:option {:value "dark"} "Dark"]]])
+
+(defn- set-desktop-appearance! [choice system-theme]
+  (reset! selected-theme (desktop-model/theme-choice choice))
+  (reset! desktop-system-theme system-theme)
+  (apply-theme!))
+
+(defn- prepare-desktop-close! []
+  (when-let [active (.-activeElement js/document)] (.blur active))
+  (-> (if (get-in @state/app [:draft :saving?])
+        (js/Promise.reject (js/Error. (desktop-model/close-problem (:draft @state/app))))
+        (wizard/flush!))
+      (.then (fn [_] (api/await-writes!)))
+      (.then (fn [_]
+               (when-let [problem (desktop-model/close-problem (:draft @state/app))]
+                 (throw (js/Error. problem)))))
+      (.catch (fn [error]
+                (state/fail! error)
+                (throw error)))))
+
+;; A narrow bridge used only by the JavaFX window, including release builds.
+(goog/exportSymbol "switchfieldDesktop"
+                   (js-obj "setAppearance" set-desktop-appearance!
+                           "prepareClose" prepare-desktop-close!))
 
 (defn- context-bar
   "Says which working context the user occupies; the editor one is styled apart."

@@ -1,0 +1,65 @@
+(ns selfdidactic.ui.desktop-test
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [selfdidactic.harness :as harness]
+            [selfdidactic.ui.desktop :as desktop]
+            [selfdidactic.ui.desktop-model :as model]))
+
+(deftest desktop-close-decisions
+  (is (nil? (model/close-problem nil)))
+  (is (nil? (model/close-problem {:dirty? false})))
+  (is (some? (model/close-problem {:dirty? true})))
+  (is (some? (model/close-problem {:save-error "disk full"})))
+  (is (some? (model/close-problem {:saving? true :dirty? false}))))
+
+(deftest explicit-themes-override-system-appearance
+  (is (= "dark" (model/effective-theme "system" "dark")))
+  (is (= "light" (model/effective-theme "system" "light")))
+  (is (= "light" (model/effective-theme "light" "dark")))
+  (is (= "dark" (model/effective-theme "dark" "light")))
+  (is (= "system" (model/theme-choice "corrupt preference"))))
+
+(deftest linux-appearance-settings
+  (is (= "dark" (model/portal-theme "(<uint32 1>,)")))
+  (is (= "light" (model/portal-theme "(<uint32 2>,)")))
+  (is (nil? (model/portal-theme "(<uint32 0>,)")))
+  (is (nil? (model/portal-theme "unavailable")))
+  (with-redefs [harness/start (fn [argv _ _]
+                               (if (= "gdbus" (first argv))
+                                 {:process :ok :out "(<uint32 1>,)"}
+                                 (throw (AssertionError. "portal preference takes precedence"))))]
+    (is (= "dark" (desktop/system-theme))))
+  (with-redefs [harness/start (fn [argv _ _]
+                               (if (= "gdbus" (first argv))
+                                 {:process :harness-error}
+                                 {:process :ok :out "'prefer-dark'\n"}))]
+    (is (= "dark" (desktop/system-theme)))))
+
+(deftest ^:integration native-close-and-appearance-regressions
+  ;; Each launch needs its own JVM because a stopped JavaFX toolkit cannot restart.
+  ;; Opt in after compiling the frontend: SWITCHFIELD_TEST_DESKTOP=1 DISPLAY=:0 ...
+  (when (= "1" (System/getenv "SWITCHFIELD_TEST_DESKTOP"))
+    (let [root (str (java.nio.file.Files/createTempDirectory
+                     "switchfield-desktop-test-" (make-array java.nio.file.attribute.FileAttribute 0)))
+          cwd (System/getProperty "user.dir")
+          java (-> (java.lang.ProcessHandle/current) .info .command (.orElse "java"))]
+      (doseq [argv [["git" "init" "-q" "-b" "main"]
+                    ["git" "-c" "user.name=Test" "-c" "user.email=test@example.invalid"
+                     "commit" "--allow-empty" "-qm" "init"]]]
+        (is (= :ok (:process (harness/start argv root)))))
+      (io/make-parents (io/file root ".switchfield/pipelines.edn"))
+      (spit (io/file root ".switchfield/pipelines.edn")
+            "{:pipelines {:sample {:steps [{:command {:args [\"true\"]}}]}} :agents {:review-agent {:harness :hermes :model \"test\" :prompt :p}} :prompts {:p {:path \"p.md\"}}}")
+      (doseq [phase ["save-close" "reopen" "failed-close" "blur-close"]]
+        (testing phase
+          (let [result (harness/start
+                        [java (str "-Duser.home=" root "/home")
+                         (str "-Djava.util.prefs.userRoot=" root "/preferences")
+                         "--add-opens=java.base/java.nio=ALL-UNNAMED"
+                         "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
+                         "-cp" (System/getProperty "java.class.path")
+                         "clojure.main" "-m" "selfdidactic.ui.desktop-probe" root phase]
+                        cwd {:timeout-ms 60000})]
+            (is (= :ok (:process result)) (pr-str result))
+            (is (str/includes? (:out result) "DESKTOP_PROBE_OK") (pr-str result))))))))

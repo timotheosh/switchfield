@@ -139,10 +139,12 @@
                    [(str "Option --ui cannot be combined with " (str/join ", " (ui-conflict-flags options))
                          "; the UI passes only --config, --spec and --allow-dirty on to the runs it starts.")])
 
+      (empty? args)
+      {:kind :desktop}
+
       :else
       {:kind :run
        :usage (usage summary)
-       :no-args? (empty? args)
        :args (vec args)
        :ui? (boolean (:ui options))
        :ui-port (or (:ui-port options) 7777)
@@ -161,7 +163,7 @@
 (defn resolve-command
   "Calculate what to do from a parsed :run command and the file config.
   First matching row wins, top to bottom."
-  [{:keys [usage no-args? validate? ui? ui-port args config-path overrides pipeline force-unlock?
+  [{:keys [usage validate? ui? ui-port args config-path overrides pipeline force-unlock?
            worktree restart? allow-dirty? headless? generate-agents? existing]}
    file-config]
   (let [config (config/merge-overrides file-config overrides)
@@ -177,9 +179,6 @@
 
       (and (seq missing) validate?)
       {:kind :missing-keys :message described}
-
-      (and (seq missing) no-args?)
-      {:kind :help :usage usage}
 
       (seq missing)
       {:kind :usage-error :errors [described] :usage usage}
@@ -382,6 +381,26 @@
     (flush)
     @(promise)))
 
+(defn open-desktop!
+  "Load JavaFX only for desktop startup; headless/CLI paths need no GUI toolkit."
+  [url]
+  ((requiring-resolve 'selfdidactic.ui.desktop/open!) url))
+
+(defn- desktop-error [error]
+  (error-response (str "Unable to open the desktop UI: " (ex-message error)
+                       ". Use --ui to start the headless web server.")))
+
+(defn- desktop-response! []
+  (try
+    (let [root (git/toplevel ".")
+          {:keys [port stop]} (server/start! {:root root :cli-args [] :port 0})]
+      (try
+        (open-desktop! (str "http://127.0.0.1:" port "/"))
+        {:exit-code 0}
+        (finally (stop))))
+    (catch Exception error (desktop-error error))
+    (catch LinkageError error (desktop-error error))))
+
 (defn execute-command!
   "Perform a command and return response data."
   [{:keys [kind usage config message] :as command}]
@@ -397,7 +416,8 @@
     :validate (validate-response! command)
     :generate-agents (generate-agents-response! command)
     :run-pipeline (run-pipeline-response! command)
-    :ui (ui-response! command)))
+    :ui (ui-response! command)
+    :desktop (desktop-response!)))
 
 (defn emit-response!
   "Write response data to the appropriate output streams."
