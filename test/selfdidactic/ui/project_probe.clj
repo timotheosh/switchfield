@@ -51,7 +51,7 @@
   (.executeScript (.getEngine (.getRoot (.getScene stage))) script))
 
 (defn- loaded? [stage]
-  (and stage (= true (js stage "!!window.switchfieldDesktopHost && !!document.querySelector('nav.tabs') && Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Open project…')"))))
+  (and stage (= true (js stage "!!window.switchfieldDesktopHost && !!document.querySelector('nav.navigation-items') && Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Open project…')"))))
 
 (defn- close-project! [stage]
   (.fireEvent stage (WindowEvent. stage WindowEvent/WINDOW_CLOSE_REQUEST)))
@@ -106,8 +106,8 @@
            (.fire (.lookupButton pane button))))))
 
 (defn- choose-theme! [stage choice]
-  (fx! #(js stage (str "var s=document.querySelector('.theme select');s.value='" choice
-                      "';s.dispatchEvent(new Event('change',{bubbles:true}))"))))
+  (fx! #(js stage (str "document.querySelector('.theme-dropdown').open=true;"
+                      "document.querySelector('[data-theme-choice=\"" choice "\"]').click()"))))
 
 (defn- check-native-theme! [stage expected]
   (fx! (fn []

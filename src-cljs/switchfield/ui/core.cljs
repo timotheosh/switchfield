@@ -4,6 +4,7 @@
             [reagent.dom.client :as rdc]
             [selfdidactic.ui.desktop-model :as desktop-model]
             [switchfield.ui.api :as api]
+            [switchfield.ui.help :as help]
             [switchfield.ui.panels :as panels]
             [switchfield.ui.pipelines :as pipelines]
             [switchfield.ui.raw :as raw]
@@ -12,7 +13,8 @@
             [switchfield.ui.wizard :as wizard]))
 
 (def tabs [[:pipelines "Pipelines"] [:agents "Agents"]
-           [:prompts "Prompts"] [:skills "Skills"] [:harnesses "Harnesses"] [:raw "Raw EDN"]])
+           [:prompts "Prompts"] [:skills "Skills"] [:harnesses "Harnesses"] [:raw "Raw EDN"]
+           [:help "Help"]])
 
 (def ^:private theme-key "switchfield-theme")
 
@@ -46,12 +48,64 @@
     (try (js-invoke host "saveTheme" @selected-theme)
          (catch :default error (state/fail! error)))))
 
+(def ^:private theme-options
+  [["system" "System"] ["light" "Light"] ["dark" "Dark"]])
+
+(defn- close-theme! [menu focus?]
+  (set! (.-open menu) false)
+  (when focus? (.focus (.querySelector menu "summary"))))
+
+(defn- theme-key! [event]
+  (let [menu (.closest (.-target event) "details")
+        buttons (vec (array-seq (.querySelectorAll menu "button")))
+        index (.indexOf buttons (.-target event))
+        key (.-key event)]
+    (cond
+      (= "Tab" key)
+      ;; Wait for keyboard focus to move. WebView can blur the summary with
+      ;; no relatedTarget on mouse-down; closing on blur would swallow clicks.
+      (js/setTimeout #(when-not (.contains menu (.-activeElement js/document))
+                        (close-theme! menu false)) 0)
+
+      (= "Escape" key)
+      (do (.preventDefault event) (close-theme! menu true))
+
+      (#{"ArrowDown" "ArrowUp" "Home" "End"} key)
+      (let [n (count buttons)
+            next-index (case key
+                         "Home" 0
+                         "End" (dec n)
+                         "ArrowDown" (mod (inc index) n)
+                         "ArrowUp" (if (neg? index) (dec n) (mod (dec index) n)))]
+        (.preventDefault event)
+        (set! (.-open menu) true)
+        (.focus (nth buttons next-index))))))
+
 (defn- theme-select []
-      [:label.theme "Theme "
-       [:select {:value @selected-theme :on-change #(set-theme! (.. % -target -value))}
-        [:option {:value "system"} "System"]
-        [:option {:value "light"} "Light"]
-        [:option {:value "dark"} "Dark"]]])
+  (r/with-let [node (atom nil)
+               outside! (fn [event]
+                          (when-let [menu @node]
+                            (when-not (.contains menu (.-target event))
+                              (close-theme! menu false))))
+               _ (.addEventListener js/document "click" outside!)]
+    [:div.theme
+     [:span#theme-label "Theme"]
+     [:details.theme-dropdown
+      {:ref #(reset! node %)
+       :on-key-down theme-key!}
+      [:summary {:aria-labelledby "theme-label theme-value"}
+       [:span#theme-value (some (fn [[value label]] (when (= value @selected-theme) label)) theme-options)]
+       [:span.theme-arrow {:aria-hidden true} "▾"]]
+      [:div.theme-options {:role "group" :aria-labelledby "theme-label"}
+       (for [[value label] theme-options]
+         ^{:key value}
+         [:button {:type "button" :data-theme-choice value
+                   :aria-pressed (= value @selected-theme)
+                   :on-click #(let [menu (.closest (.-target %) "details")]
+                                (set-theme! value)
+                                (close-theme! menu true))}
+          label])]]]
+    (finally (.removeEventListener js/document "click" outside!))))
 
 (defn- set-desktop-appearance! [choice system-theme]
   (reset! selected-theme (desktop-model/theme-choice choice))
@@ -99,16 +153,38 @@
           :else ["resource" (str "Resource management: " res " — reusable definitions, independent of any pipeline")])]
     [:div.context {:class cls :role "status"} text]))
 
+(defn- close-navigation! [event]
+  (let [menu (.closest (.-target event) "details")]
+    (set! (.-open menu) false)
+    (.focus (.querySelector menu "summary"))))
+
+(defn- navigation [tab view]
+  [:details.navigation
+   {:on-key-down #(when (= "Escape" (.-key %)) (close-navigation! %))}
+   [:summary {:aria-label "Navigation"} "☰" [:span " Menu"]]
+   [:nav.navigation-items {:aria-label "Main navigation"}
+    (when @project-picker-available?
+      [:button.open-project
+       {:on-click #(do (close-navigation! %)
+                       (try (js-invoke (aget js/window "switchfieldDesktopHost") "openProject")
+                            (catch :default error (state/fail! error))))}
+       "Open project…"])
+    (for [[k label] tabs]
+      ^{:key k}
+      [:button {:disabled (and (not view) (not= :help k))
+                :aria-current (when (= k tab) "page")
+                :on-click #(do (wizard/flush!)
+                               (swap! state/app assoc :tab k)
+                               (close-navigation! %))}
+       label])]])
+
 (defn app []
   (let [{:keys [view error tab mode pipeline notice]} @state/app
         lock (:state (:lock view))]
     [:main
      [:div.top
+      [navigation tab view]
       [:h1 "switchfield" (when (:branch view) [:span.muted (str " " (:branch view))])]
-      (when @project-picker-available?
-        [:button {:on-click #(try (js-invoke (aget js/window "switchfieldDesktopHost") "openProject")
-                                 (catch :default error (state/fail! error)))}
-         "Open project…"])
       [theme-select]]
      (when-let [{:keys [msg yes]} (:confirm @state/app)]
        [:div.node {:role "alertdialog"}
@@ -120,18 +196,17 @@
                 (= pipeline (:pipeline notice)) (= (:branch view) (:branch notice)) notice)
        [:div.notice.success {:role "status" :aria-live "polite"} (:message notice)])
      (when (= :running lock) [:div.banner "Run in progress — editing disabled"])
+     (when (= :help tab) [help/screen])
      (when view
        [:div
         [run/poller]
-        [:nav.tabs
-         (for [[k label] tabs]
-           ^{:key k} [:button {:disabled (= k tab) :on-click #(do (wizard/flush!) (swap! state/app assoc :tab k))} label])]
-        [context-bar view @state/app]
-        (case tab
-          :pipelines
-          [pipelines/tab view]
-          :raw [raw/raw view]
-          [panels/panel view tab])])]))
+        (when (not= :help tab)
+          [:div
+           [context-bar view @state/app]
+           (case tab
+             :pipelines [pipelines/tab view]
+             :raw [raw/raw view]
+             [panels/panel view tab])])])]))
 
 (defn init []
   (let [loaded (state/load!)]

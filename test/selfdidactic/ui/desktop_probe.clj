@@ -7,6 +7,8 @@
             [selfdidactic.ui.drafts :as drafts]
             [selfdidactic.ui.timetable-service :as service])
   (:import [javafx.application Platform]
+           [javafx.scene.input KeyCode MouseButton]
+           [javafx.scene.robot Robot]
            [javafx.stage Window WindowEvent]
            [javafx.scene.web WebView]))
 
@@ -41,8 +43,23 @@
         draft-name (if @fail-write? "retry-close" "close-review")
         js (fn [script] (fx! (fn [] (.executeScript @engine script))))
         choose! (fn [theme]
-                  (js (str "var s=document.querySelector('.theme select');s.value='" theme
-                           "';s.dispatchEvent(new Event('change',{bubbles:true}))")))
+                  (js (str "document.querySelector('.theme-dropdown').open=true;"
+                           "document.querySelector('[data-theme-choice=\"" theme "\"]').click()")))
+        click! (fn [selector]
+                 (fx! (fn []
+                        (.toFront @stage)
+                        (.requestFocus @stage)
+                        (let [web (.getRoot (.getScene @stage))
+                              origin (.localToScreen web 0.0 0.0)
+                              rect (str "document.querySelector('" selector "').getBoundingClientRect()")
+                              x (.executeScript @engine (str rect ".x+" rect ".width/2"))
+                              y (.executeScript @engine (str rect ".y+" rect ".height/2"))
+                              robot (Robot.)]
+                          (.mouseMove robot (+ (.getX origin) x) (+ (.getY origin) y))
+                          (.mousePress robot (into-array MouseButton [MouseButton/PRIMARY])))))
+                 (Thread/sleep 100)
+                 (fx! #(.mouseRelease (Robot.) (into-array MouseButton [MouseButton/PRIMARY])))
+                 (Thread/sleep 100))
         close! (fn [] (fx! (fn [] (.fireEvent @stage (WindowEvent. @stage WindowEvent/WINDOW_CLOSE_REQUEST)))))
         driver
         (Thread.
@@ -56,13 +73,53 @@
                            (reset! stage window)
                            (reset! engine (.getEngine (.getRoot (.getScene window)))))
                          (and @engine (= true (.executeScript @engine
-                                              "!!document.querySelector('nav.tabs') && !!window.switchfieldDesktopHost")))))
+                                              "!!document.querySelector('nav.navigation-items') && !!window.switchfieldDesktopHost")))))
                   (catch IllegalStateException _ false))))
              (cond
+               (= "theme-dropdown" phase)
+               (do
+                 (choose! "dark")
+                 (await! (fn [] (= "dark" (js "document.documentElement.dataset.theme"))))
+                 (click! ".theme-dropdown summary")
+                 (await! (fn [] (= true (js "document.querySelector('.theme-dropdown').open"))))
+                 (click! "[data-theme-choice=light]")
+                 (check! (= "light" (js "document.documentElement.dataset.theme")) "real mouse click did not select Light")
+                 (doseq [choice ["dark" "system"]]
+                   (click! ".theme-dropdown summary")
+                   (click! (str "[data-theme-choice=" choice "]"))
+                   (check! (= choice (js "document.querySelector('.theme-options [aria-pressed=true]').dataset.themeChoice")) "real mouse click did not select theme"))
+                 (doseq [[choice background foreground] [["dark" "rgb(36, 36, 43)" "rgb(232, 232, 236)"]
+                                                        ["light" "rgb(244, 244, 246)" "rgb(26, 26, 26)"]]]
+                   (choose! choice)
+                   (await! (fn [] (= choice (js "document.querySelector('.theme-options [aria-pressed=true]').dataset.themeChoice"))))
+                   (js "document.querySelector('.theme-dropdown').open=true")
+                   (check! (= background (js "getComputedStyle(document.querySelector('.theme-options')).backgroundColor")) "popup background does not follow theme")
+                   (check! (= foreground (js "getComputedStyle(document.querySelector('.theme-options')).color")) "popup text does not follow theme")
+                   (check! (= background (js "getComputedStyle(document.querySelector('.theme-options button[aria-pressed=false]')).backgroundColor")) "option background does not follow theme"))
+                 (js "document.querySelector('.theme-dropdown summary').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))")
+                 (check! (= "system" (js "document.activeElement.dataset.themeChoice")) "ArrowDown did not focus first theme")
+                 (js "document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}))")
+                 (check! (= "dark" (js "document.activeElement.dataset.themeChoice")) "End did not focus last theme")
+                 (js "document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+                 (check! (= false (js "document.querySelector('.theme-dropdown').open")) "Escape did not close popup")
+                 (check! (= true (js "document.activeElement===document.querySelector('.theme-dropdown summary')")) "Escape lost focus")
+                 (choose! "system")
+                 (await! (fn [] (= "dark" (js "document.documentElement.dataset.theme"))))
+                 (check! (= false (js "document.querySelector('.theme-dropdown').open")) "selection did not close popup")
+                 (js "document.querySelector('.theme-dropdown').open=true;document.querySelector('h1').click()")
+                 (check! (= false (js "document.querySelector('.theme-dropdown').open")) "outside click did not close popup")
+                 (js "document.querySelector('.theme-dropdown').open=true;document.querySelector('[data-theme-choice=dark]').focus()")
+                 (fx! (fn []
+                        (let [robot (Robot.)]
+                          (.keyPress robot KeyCode/TAB)
+                          (.keyRelease robot KeyCode/TAB))))
+                 (await! (fn [] (= false (js "document.querySelector('.theme-dropdown').open"))))
+                 (close!))
+
                (= "reopen" phase)
                (do
                  (check! (= "dark" (js "document.documentElement.dataset.theme")) "theme was lost across launches/ports")
-                 (check! (= "dark" (js "document.querySelector('.theme select').value")) "saved theme selection was lost")
+                 (check! (= "dark" (js "document.querySelector('.theme-options [aria-pressed=true]').dataset.themeChoice")) "saved theme selection was lost")
                  (choose! "system")
                  (await! (fn [] (= "light" (js "document.documentElement.dataset.theme"))))
                  (reset! system "dark")
@@ -83,7 +140,7 @@
                (do
                  (when (= "save-close" phase)
                    (check! (= "dark" (js "document.documentElement.dataset.theme")) "System did not apply native dark preference")
-                   (check! (= "system" (js "document.querySelector('.theme select').value")) "System was converted to a manual theme")
+                   (check! (= "system" (js "document.querySelector('.theme-options [aria-pressed=true]').dataset.themeChoice")) "System was converted to a manual theme")
                    (choose! "dark"))
                  (js "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='New pipeline').click()")
                  (await! (fn [] (= true (js "!!document.querySelector('#pipeline-name')"))))

@@ -84,7 +84,7 @@
             "{:pipelines {:sample {:steps [{:command {:args [\"true\"]}}]}} :agents {:review-agent {:harness :hermes :model \"test\" :prompt :p}} :prompts {:p {:path \"p.md\"}}}")
       (doseq [[phase probe] (concat
                              (map #(vector % "selfdidactic.ui.desktop-probe")
-                                  ["save-close" "reopen" "failed-close" "blur-close"])
+                                  ["theme-dropdown" "save-close" "reopen" "failed-close" "blur-close"])
                              (map #(vector % "selfdidactic.ui.project-probe")
                                   ["projects" "last" "unavailable" "empty" "window-choice"
                                    "loading-project" "loading-picker" "loading-cancel" "loading-error"]))]
