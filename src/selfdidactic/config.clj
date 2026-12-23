@@ -3,7 +3,8 @@
             [clojure.string :as str]
             [config.core :as yogthos]
             [toml-clj.core :as toml])
-  (:import [java.io File]))
+  (:import [java.io File]
+           [java.net URI URISyntaxException]))
 
 (def default-resource "switchfield.toml")
 
@@ -17,9 +18,30 @@
   (or (toml/read-string toml-str {:key-fn keyword}) {}))
 
 (defn show-str
-  "Calculate the EDN text of a config."
+  "Calculate displayable EDN, hiding remote database credentials."
   [config]
-  (pr-str config))
+  (pr-str (if (string? (get-in config [:datalevin :uri]))
+            (update-in config [:datalevin :uri]
+                       #(str/replace % #"//[^/]*@" "//<redacted>@"))
+            config)))
+
+(defn datalevin-problem
+  "Calculate a configuration problem, without including credentials."
+  [config]
+  (when (contains? config :datalevin)
+    (let [value (:datalevin config)
+          uri (:uri (when (map? value) value))]
+      (when-not
+        (and (map? value) (string? uri)
+             (try
+               (let [parsed (URI. uri) port (.getPort parsed)]
+                 (and (= "dtlv" (.getScheme parsed))
+                      (not (str/blank? (.getHost parsed)))
+                      (or (= -1 port) (<= 1 port 65535))
+                      (some? (re-matches #"/[^/]+" (or (.getRawPath parsed) "")))
+                      (nil? (.getRawQuery parsed)) (nil? (.getRawFragment parsed))))
+               (catch URISyntaxException _ false)))
+        "`datalevin.uri` must be a dtlv://user:password@host[:port]/database URI"))))
 
 (defn merge-overrides
   "Calculate a config where CLI overrides win over the file config."
@@ -69,7 +91,7 @@
   [config]
   (let [file (File/createTempFile "switchfield-config-" ".edn")]
     (try
-      (spit file (show-str config))
+      (spit file (pr-str config))
       (yogthos/read-config-file (str file))
       (finally (.delete file)))))
 
@@ -86,6 +108,8 @@
                            (throw (ex-info (str "invalid TOML: " (.getMessage e))
                                            {:kind :invalid-config :path path}
                                            e))))]
+         (when-let [problem (datalevin-problem parsed)]
+           (throw (ex-info problem {:kind :invalid-config :path path})))
          (or (read-via-yogthos! parsed) {}))
 
        required?

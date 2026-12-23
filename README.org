@@ -105,6 +105,51 @@ Help takes precedence over every other option (even with an unreadable
   readable, then prints the configuration. Errors name the path and where it
   came from.
 
+*** Remote execution state
+:PROPERTIES:
+:CUSTOM_ID: remote-execution-state
+:END:
+Local Datalevin storage in =.switchfield/<branch>/db/= remains the default.
+To keep execution state on a Datalevin server, add its database URI to your
+TOML configuration:
+
+#+begin_src toml
+spec = "/path/to/specification.md"
+plugin = "opencode"
+
+[datalevin]
+uri = "dtlv://runner:password@db-host:8898/switchfield"
+#+end_src
+
+#+begin_example
+$ java -jar switchfield.jar --config remote.toml --pipeline development
+$ java -jar switchfield.jar --config remote.toml --headless
+#+end_example
+
+The headless UI passes the config file to each child run. URL-encode reserved
+characters in the username and password. The database account must be able to
+open the database, install its schema and transact. Keep the config file
+private; displayed configuration redacts URI credentials. Use a trusted
+network or an SSH tunnel for Datalevin traffic.
+
+Remote history is scoped by hostname and the canonical branch-state directory.
+Different checkouts, branches and machines can use the same database without
+resuming one another's runs. Renaming the host or moving the checkout changes
+that scope. Locks, Git worktrees, step logs and the UI's run records stay local;
+remote storage does not move a running pipeline between machines.
+
+Switchfield does not copy existing local history to the server. Remove the
+=datalevin= section to select local storage again. Remote errors stop the run
+without switching stores; a disconnected transaction may already have committed,
+so the next invocation reads saved state before deciding what to resume.
+
+Use a server compatible with Switchfield's Datalevin 1.2.11 client.
+The server still requires Datalevin's native libraries. Remote clients use
+uncompressed connections and include a compatibility fix for Datalevin 1.2.11's
+unconditional Zstd validation, allowing CLI/headless operation without loading
+Datalevin or Zstd native libraries. JavaFX desktop support remains separate;
+the released JARs are still packaged for their listed platforms.
+
 ** Timetable
 :PROPERTIES:
 :CUSTOM_ID: timetable
@@ -357,8 +402,9 @@ Note that a normal run still refreshes its own profile before each launch.
 :PROPERTIES:
 :CUSTOM_ID: resuming-and-restarting-a-run
 :END:
-Datalevin owns execution state; git owns the work products. Each branch keeps
-a Datalevin database in =.switchfield/<branch>/db/= with every run, the stages
+Datalevin owns execution state; git owns the work products. By default, each branch keeps
+a Datalevin database in =.switchfield/<branch>/db/= (or its own scope in the
+configured remote database) with every run, the stages
 it completed, a fingerprint of what each stage depended on, and the git tree
 each stage left behind. A stage's completion and the run's position are
 committed in one transaction, so a crash never leaves them disagreeing.

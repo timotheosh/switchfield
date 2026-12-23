@@ -39,6 +39,25 @@
   (is (= {:spec "--spec" :out "cfg.toml"}
          (sut/key-sources {:spec "cli.md"} {:spec "f.md" :out "o"} "cfg.toml"))))
 
+(deftest remote-datalevin-credentials-are-loaded-but-not-displayed
+  (let [uri "dtlv://runner:secret@localhost:8898/switchfield"
+        config (sut/load-config! (temp-toml (str "[datalevin]\nuri = \"" uri "\"\n")))]
+    (is (= uri (get-in config [:datalevin :uri])))
+    (is (not (str/includes? (sut/show-str config) "secret")))
+    (is (str/includes? (sut/show-str config) "localhost:8898/switchfield"))))
+
+(deftest malformed-remote-datalevin-config-is-rejected
+  (doseq [text ["datalevin = false"
+                "[datalevin]\nuri = 123"
+                "[datalevin]\nuri = \"\""
+                "[datalevin]\nuri = \"/tmp/local\""
+                "[datalevin]\nuri = \"https://host/db\""
+                "[datalevin]\nuri = \"dtlv://host/\""
+                "[datalevin]\nuri = \"dtlv:///db\""
+                "[datalevin]\nuri = \"dtlv://host:99999/db\""
+                "[datalevin]\nunknown = \"ignored\""]]
+    (is (thrown? clojure.lang.ExceptionInfo (sut/load-config! (temp-toml text))))))
+
 (deftest load-config-reads-only-the-files-keys
   (let [path (temp-toml "spec = \"x.md\"\n")]
     (is (= {:spec "x.md"} (sut/load-config! path)))))
