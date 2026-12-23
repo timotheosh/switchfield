@@ -1,6 +1,6 @@
 (ns selfdidactic.state
-  "Execution state of pipeline runs, kept in Datalevin under the branch's db/
-  directory (which snapshots and rollbacks never touch). Datalevin owns what a
+  "Execution state of pipeline runs, kept by default under the branch's db/
+  directory, or in a scoped remote Datalevin database. Datalevin owns what a
   run has done; git owns the work products, and selfdidactic.runner reconciles
   the two before dispatching anything.
 
@@ -10,10 +10,12 @@
   checkpointed in the cursor; interval records remain execution history."
   (:require [clojure.java.io :as io]
             [datalevin.core :as d]
+            [selfdidactic.datalevin-compat :as compat]
             [selfdidactic.feedback :as feedback]))
 
 (def ^:private schema
   {:run/id        {:db/valueType :db.type/string}
+   :run/scope     {:db/valueType :db.type/string}
    :run/generation {:db/valueType :db.type/long}
    :run/status    {:db/valueType :db.type/keyword}
    :stage/run     {:db/valueType :db.type/ref}
@@ -23,9 +25,36 @@
 
 (defn- db-dir [dir] (str (io/file dir "db")))
 
-(defn- with-conn [dir f]
-  (let [conn (d/get-conn (db-dir dir) schema)]
-    (try (f conn) (finally (d/close conn)))))
+(defn remote-store
+  "Calculate a remote store scoped to one machine and canonical branch directory.
+  A local store is still represented by its branch directory string."
+  [uri host canonical-dir]
+  {:uri uri :scope (pr-str [host canonical-dir])})
+
+(defn- exists? [store]
+  (or (map? store) (.isDirectory (io/file (db-dir store)))))
+
+(defn- with-conn [store f]
+  (try
+    (let [conn (if (map? store)
+                 (do (compat/enable!)
+                     (d/get-conn (:uri store) schema
+                                 {:client-opts {:wire-compression :none}}))
+                 (d/get-conn (db-dir store) schema))]
+      (try (f conn) (finally (d/close conn))))
+    (catch Exception e
+      (if (map? store)
+        ;; Datalevin errors may contain a full URI. Do not expose it through
+        ;; CLI output, UI responses, or an exception cause. Never fall back.
+        (throw (ex-info "Unable to access remote Datalevin; check the server and credentials"
+                        {:kind :remote-state-unavailable}))
+        (throw e)))))
+
+(defn- run-ids [db store]
+  (if (map? store)
+    (d/q '[:find [?e ...] :in $ ?scope
+           :where [?e :run/id] [?e :run/scope ?scope]] db (:scope store))
+    (d/q '[:find [?e ...] :where [?e :run/id]] db)))
 
 (defn- read-run
   "The run at `eid` as plain data, its stages in completion order."
@@ -52,25 +81,26 @@
                           stages)}))
 
 (defn runs
-  "Every run recorded for the branch, oldest first: the execution history."
-  [dir]
-  (if (.isDirectory (io/file (db-dir dir)))
-    (with-conn dir
+  "Every run for this local branch directory or remote scope, oldest first."
+  [store]
+  (if (exists? store)
+    (with-conn store
       (fn [conn]
         (let [db (d/db conn)]
           (mapv #(read-run db %)
-                (sort (d/q '[:find [?e ...] :where [?e :run/id]] db))))))
+                (sort (run-ids db store))))))
     []))
 
 (defn unfinished-run
   "The branch's latest run when it did not succeed and was not superseded, or
-  nil. Reads only: a branch that never ran has no db/ and is left alone."
-  [dir]
-  (when (.isDirectory (io/file (db-dir dir)))
-    (with-conn dir
+  nil. A missing local db/ is left alone. Remote reads open the configured
+  database if necessary and filter by the store's checkout scope."
+  [store]
+  (when (exists? store)
+    (with-conn store
       (fn [conn]
         (let [db (d/db conn)]
-          (when-let [eid (some->> (d/q '[:find [?e ...] :where [?e :run/id]] db)
+          (when-let [eid (some->> (run-ids db store)
                                   seq (apply max))]
             (let [run (read-run db eid)]
               (when-not (#{:success :superseded} (:status run)) run))))))))
@@ -78,31 +108,32 @@
 (defn begin-run!
   "Record a new run that starts at the first stage; its entity id. `run`:
   :run-id :generation :worktree? :baseline-tree."
-  [dir {:keys [run-id generation worktree? baseline-tree]}]
-  (with-conn dir
+  [store {:keys [run-id generation worktree? baseline-tree]}]
+  (with-conn store
     (fn [conn]
-      (-> (d/transact! conn [{:db/id -1 :run/id run-id :run/generation generation
+      (-> (d/transact! conn [(cond-> {:db/id -1 :run/id run-id :run/generation generation
                               :run/worktree? (boolean worktree?)
                               :run/baseline-tree baseline-tree
                               :run/status :running
                               :run/feedback []
-                              :run/cursor {:g 0 :redirects {} :context {} :feedback []}}])
+                              :run/cursor {:g 0 :redirects {} :context {} :feedback []}}
+                              (map? store) (assoc :run/scope (:scope store)))])
           :tempids (get -1)))))
 
 (defn restore-feedback!
   "Restore feedback from the same checkpoint as the worktree. Interval history
   is retained, but does not override the restored checkpoint's pending facts."
-  [dir eid pending]
-  (with-conn dir #(d/transact! % [{:db/id eid :run/feedback pending}])))
+  [store eid pending]
+  (with-conn store #(d/transact! % [{:db/id eid :run/feedback pending}])))
 
-(defn pending-findings [dir eid]
-  (with-conn dir #(get (d/pull (d/db %) '[*] eid) :run/feedback)))
+(defn pending-findings [store eid]
+  (with-conn store #(get (d/pull (d/db %) '[*] eid) :run/feedback)))
 
 (defn open-interval!
   "Open a step execution and attach all its pending input in one transaction.
   The caller may launch the process only after this returns."
-  [dir eid step]
-  (with-conn dir
+  [store eid step]
+  (with-conn store
     (fn [conn]
       (let [pending (:run/feedback (d/pull (d/db conn) '[*] eid))
             attached (feedback/pending-for pending step)
@@ -113,8 +144,8 @@
 (defn complete-interval!
   "Save a member's result and acknowledge its input atomically. The group cursor
   still advances only at the existing stage boundary."
-  [dir eid steps {:keys [interval] :as entry}]
-  (with-conn dir
+  [store eid steps {:keys [interval] :as entry}]
+  (with-conn store
     (fn [conn]
       (let [db (d/db conn)
             attached (:interval/findings (d/pull db '[*] interval))
@@ -128,8 +159,8 @@
   "Record a completed stage and move the run's cursor past it, in one
   transaction. `stage`: :group :fingerprint :entering (the loop state the stage
   began in) :after-tree; `cursor` is the loop state to continue from."
-  [dir eid {:keys [group fingerprint entering after-tree]} cursor]
-  (with-conn dir
+  [store eid {:keys [group fingerprint entering after-tree]} cursor]
+  (with-conn store
     #(d/transact! % [{:stage/run eid :stage/group group :stage/fingerprint fingerprint
                       :stage/entering entering :stage/after-tree after-tree}
                      {:db/id eid :run/cursor cursor}])))
@@ -137,5 +168,5 @@
 (defn finish-run!
   "Record how a run ended (:success, :step-failed, :violations,
   :review-failed) or that a restart :superseded it. The run and its stages stay."
-  [dir eid status]
-  (with-conn dir #(d/transact! % [{:db/id eid :run/status status}])))
+  [store eid status]
+  (with-conn store #(d/transact! % [{:db/id eid :run/status status}])))

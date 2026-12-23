@@ -253,9 +253,9 @@
   share one snapshot pair: a change cannot be attributed to one of them, so
   each is held to its own :writes and all are rolled back together. Returns
   the entries, in member order."
-  [{:keys [root dir eid log-id work-dir eb writes worktree? timetable pipeline-name] :as ctx}
+  [{:keys [root dir store eid log-id work-dir eb writes worktree? timetable pipeline-name] :as ctx}
    members n contexts record]
-  (let [intervals (mapv #(state/open-interval! dir eid (first %)) members)
+  (let [intervals (mapv #(state/open-interval! store eid (first %)) members)
         contexts (mapv #(assoc %1 :findings (:findings %2)) contexts intervals)
         plans   (mapv #(prepare-member! ctx %1 %2) members contexts)
         watch   #(when worktree? (git/watch-snapshot root eb))
@@ -318,7 +318,7 @@
                         members entries intervals)
           steps (get-in timetable [:pipelines pipeline-name :steps])]
       (doseq [entry entries]
-        (state/complete-interval! dir eid steps entry)
+        (state/complete-interval! store eid steps entry)
         (append! record entry))
       entries)))
 
@@ -394,8 +394,8 @@
 
 (defn- finish!
   "Record how the run ended in Datalevin, then in the run record."
-  [{:keys [dir eid]} record status steps step-index worktree]
-  (state/finish-run! dir eid status)
+  [{:keys [store eid]} record status steps step-index worktree]
+  (state/finish-run! store eid status)
   (append! record (cond-> {:entry :terminal :status status :step step-index}
                     worktree (assoc :worktree worktree)))
   (cond-> {:status status :step step-index :steps steps :record (str record)}
@@ -404,8 +404,8 @@
 (defn- complete-stage!
   "Commit a finished stage and the cursor that moves past it in one
   transaction, before anything else is written about it."
-  [{:keys [dir eid fingerprints]} g entering entry cursor]
-  (state/record-stage! dir eid
+  [{:keys [store eid fingerprints]} g entering entry cursor]
+  (state/record-stage! store eid
                        {:group g :fingerprint (get fingerprints g) :entering entering
                         :after-tree (get-in entry [:after :tree])}
                        cursor))
@@ -414,12 +414,12 @@
   "Open this invocation's run in Datalevin: the saved run when resuming, else a
   new one (a restart supersedes the saved run, keeping its history). Returns
   the entity id."
-  [{:keys [dir run-id worktree? saved saved-run restart? generation]} baseline-tree]
+  [{:keys [store run-id worktree? saved saved-run restart? generation]} baseline-tree]
   (if (and saved (not restart?))
     (:eid saved)
-    (let [eid (state/begin-run! dir {:run-id run-id :generation generation
+    (let [eid (state/begin-run! store {:run-id run-id :generation generation
                                      :worktree? worktree? :baseline-tree baseline-tree})]
-      (when saved-run (state/finish-run! dir (:eid saved-run) :superseded))
+      (when saved-run (state/finish-run! store (:eid saved-run) :superseded))
       eid)))
 
 (defn- reconcile!
@@ -435,7 +435,7 @@
     (git/reset-to-tree! work-dir (:baseline-tree saved))))
 
 (defn- execute!
-  [{:keys [dir root timetable pipeline-name spec writes run-id worktree? plan saved restart?
+  [{:keys [dir store root timetable pipeline-name spec writes run-id worktree? plan saved restart?
            generation]
     :as ctx}]
   (let [wt       (when worktree? (setup-worktree! ctx))
@@ -449,7 +449,7 @@
         steps    (get-in timetable [:pipelines pipeline-name :steps])
         groups   (pipeline/step-groups steps)
         start    (if plan (:state plan) {:g 0 :redirects {} :context {} :feedback []})]
-    (state/restore-feedback! dir (:eid ctx) (:feedback start))
+    (state/restore-feedback! store (:eid ctx) (:feedback start))
     (io/make-parents record)
     (append! record (cond-> {:entry :header :pipeline pipeline-name
                              :writes writes :created-dirs created
@@ -466,7 +466,7 @@
         (let [members  (mapv #(vector % (nth steps %)) (nth groups g))
               entering {:g g :redirects redirects :context {} :feedback pending}
               entry    (run-stage! ctx members record (count steps) {})
-              pending  (state/pending-findings dir (:eid ctx))
+              pending  (state/pending-findings store (:eid ctx))
               done     (conj done entry)
               i        (:step entry)]
           (case (:step-status entry)
@@ -518,8 +518,11 @@
   Returns {:status :success|:step-failed|:violations ...} or
   {:status :problems :problems [...]} before anything has run."
   [{:keys [dir root branch timetable pipeline-name force-unlock?] :as ctx}]
-  (let [writes   (pipeline/writes-list timetable pipeline-name)
-        saved    (when dir (state/unfinished-run dir))
+  (let [store    (if-let [uri (get-in ctx [:config :datalevin :uri])]
+                   (state/remote-store uri (hostname) (.getCanonicalPath (io/file dir)))
+                   dir)
+        writes   (pipeline/writes-list timetable pipeline-name)
+        saved    (when dir (state/unfinished-run store))
         restart? (boolean (:restart? ctx))
         adopt?   (boolean (and saved (or (not restart?)
                                          (= (boolean (:worktree? ctx)) (boolean (:worktree? saved))))))
@@ -527,7 +530,7 @@
         eb       (when branch (pipeline/encode-branch branch))
         probe?   (and (:worktree? ctx) root eb)
         ctx      (assoc ctx
-                        :writes writes :run-id run-id :eb eb :restart? restart?
+                        :writes writes :store store :run-id run-id :eb eb :restart? restart?
                         :saved-run saved
                         :saved (when adopt? saved)
                         :generation (if (and adopt? restart?) (inc (:generation saved)) 0)

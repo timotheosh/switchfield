@@ -1,3 +1,8 @@
 spec = "resources/sample-project/specification.md"
 plugin = "opencode"
 worktree = true
+
+# Optional: keep execution state in a remote Datalevin database.
+# Logs, locks and worktrees remain local. Omit this section for local storage.
+# [datalevin]
+# uri = "dtlv://runner:password@db-host:8898/switchfield"
