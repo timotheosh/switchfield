@@ -30,7 +30,7 @@
        "      --headless         serve the web UI on 127.0.0.1 and block without opening a desktop window\n"
        "      --port PORT        with --headless: the port to listen on (default 7777)\n"))
 
-(def expected-version "switchfield 0.1.0-SNAPSHOT\n")
+(def expected-version (str "switchfield " version/program-version "\n"))
 
 (defn run-cli
   [args]
@@ -71,7 +71,9 @@
     (is (not (str/includes? stderr "Exception")))))
 
 (deftest program-version-is-shared
-  (is (= "0.1.0-SNAPSHOT" version/program-version)))
+  (with-redefs [version/program-version "9.8.7-test"]
+    (is (= {:exit-code 0 :stdout "switchfield 9.8.7-test\n" :stderr ""}
+           (run-cli ["--version"])))))
 
 (deftest help-and-version-output
   (doseq [args [["-h"] ["--help"]]]
