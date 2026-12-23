@@ -110,7 +110,7 @@
         java (io/file root "fail.sh")
         _    (spit java "#!/bin/sh\necho boom\nexit 7\n")
         _    (.setExecutable java true)
-        s    (server/start! {:root root :cli-args [] :port 0 :java (str java)})]
+        s    (server/start! {:root root :cli-args ["--spec" "x.md"] :port 0 :java (str java)})]
     (try
       (let [[st v] (call s "POST" "/api/run" :body {:branch "main" :pipeline :development})]
         (is (= 200 st))
@@ -131,7 +131,7 @@
         java (io/file root "ok.sh")
         _    (spit java "#!/bin/sh\nexit 0\n")
         _    (.setExecutable java true)
-        s    (server/start! {:root root :cli-args [] :port 0 :java (str java)})]
+        s    (server/start! {:root root :cli-args ["--spec" "x.md"] :port 0 :java (str java)})]
     (try
       (call s "POST" "/api/run" :body {:branch "main" :pipeline :development})
       (Thread/sleep 1500)
@@ -180,3 +180,19 @@
       (is (= "skills/S/SKILL.md" (:path (second (call s "GET" "/api/file?path=skills/S")))))
       (is (= 200 (first (call s "POST" "/api/file" :body {:branch branch :kind :skills :name :S :text "# s"}))))
       (is (= "# s" (slurp (io/file root ".switchfield/skills/S/SKILL.md")))))))
+
+(deftest run-needs-a-chosen-or-new-spec
+  (with-server [s root]
+    (let [run #(call s "POST" "/api/run" :body (merge {:branch "main" :pipeline :development} %))]
+      (is (= [200 {:supplied? false :specs []}] (call s "GET" "/api/specs")))
+      (is (= [400 {:error :spec-required}] (run {})))
+      (is (= :bad-spec (:error (second (run {:spec-text "  "})))))
+      (is (= :bad-spec (:error (second (run {:spec-id "nope.md"})))))
+      (is (= 200 (first (run {:spec-text "# Build it\ndetails"}))))
+      (let [[_ {[{:keys [id title]}] :specs}] (call s "GET" "/api/specs")]
+        (is (= "Build it" title))
+        (is (= [200 {:text "# Build it\ndetails"}] (call s "GET" (str "/api/spec?path=" id))))
+        (Thread/sleep 500)
+        (is (= 200 (first (run {:spec-id id}))) "reuse is an explicit choice")
+        (is (= 1 (count (:specs (second (call s "GET" "/api/specs"))))) "reusing saves no copy"))
+      (is (= 404 (first (call s "GET" "/api/spec?path=..%2Fx.md")))))))

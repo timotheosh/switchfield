@@ -25,6 +25,12 @@
   [record]
   (boolean (:worktree (last (filter #(= :header (:entry %)) (:entries record))))))
 
+(defn- saved-spec
+  "The spec file the unfinished saved run started with, when it still exists."
+  [record]
+  (when-let [path (:spec-path (last (filter #(= :header (:entry %)) (:entries record))))]
+    (let [f (io/file path)] (when (.isFile f) f))))
+
 (def ^:private op-kinds #{:assoc-in :dissoc-in :move})
 
 (defn- bad-request
@@ -32,7 +38,7 @@
   [method path query body]
   (cond
     (and (= "POST" method) (not (map? body))) :body-not-a-map
-    (and (#{"GET /api/log" "GET /api/file"} (str method " " path)) (nil? query)) :missing-path
+    (and (#{"GET /api/log" "GET /api/file" "GET /api/spec"} (str method " " path)) (nil? query)) :missing-path
     (not= "POST" method) nil
     (and (#{"/api/apply" "/api/preview"} path)
          (not (and (sequential? (:ops body)) (every? #(and (map? %) (op-kinds (:op %))) (:ops body)))))
@@ -90,15 +96,36 @@
                        (child-status @child dir) (assoc :child (child-status @child dir)))))
 
         ["POST" "/api/run"]
-        (let [[lock record unfinished?] (run-state dir)]
-          (if (= :running (:state lock))
-            (reply 409 {:error :run-in-progress})
-            (let [r (runs/start-run!
-                     {:root root :dir dir :args cli-args :pipeline (:pipeline body) :java java
-                      :restart? (:restart? body)
-                      :worktree? (when unfinished? (saved-worktree record))})]
+        (let [[lock record unfinished?] (run-state dir)
+              supplied? (runs/spec-supplied? cli-args)
+              ;; a rerun keeps the spec it started with unless the user chose another
+              rerun     (when (and unfinished? (nil? (:spec-id body)) (nil? (:spec-text body)))
+                          (saved-spec record))
+              chosen    (some->> (:spec-id body) (runs/spec-file root))
+              text      (:spec-text body)
+              problem   (cond (and (:spec-id body) (not chosen)) "That specification no longer exists."
+                              (and text (str/blank? text)) "The specification is empty.")]
+          (cond
+            (= :running (:state lock)) (reply 409 {:error :run-in-progress})
+            problem (reply 400 {:error :bad-spec :message problem})
+            (not (or supplied? chosen text rerun)) (reply 400 {:error :spec-required})
+            :else
+            (let [spec (when-not supplied? (str (or chosen (when text (runs/save-spec! root text)) rerun)))
+                  r    (runs/start-run!
+                        {:root root :dir dir :pipeline (:pipeline body) :java java
+                         :args (cond-> (vec cli-args) spec (conj "--spec" spec))
+                         :restart? (:restart? body)
+                         :worktree? (when unfinished? (saved-worktree record))})]
               (reset! child (assoc r :dir dir))
               (reply 200 (dissoc r :process)))))
+
+        ["GET" "/api/specs"]
+        (reply 200 {:supplied? (runs/spec-supplied? cli-args) :specs (runs/list-specs root)})
+
+        ["GET" "/api/spec"] ; query: a saved spec's id
+        (if-let [f (runs/spec-file root query)]
+          (reply 200 {:text (slurp f)})
+          (reply 404 {:error :not-found}))
 
         ["GET" "/api/log"]
         (try (reply 200 {:text (runs/read-log dir query)})
