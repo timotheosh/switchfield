@@ -163,8 +163,8 @@ pipeline with its prompt files) split it by root key, but a single
 =clojure.edn=, =development.edn=). To try the example, copy that directory to
 =.switchfield/= (shared by every branch); prompt and skill paths are relative to
 the directory they are found in. The
-harness plugins are documented in =doc/plugins/opencode.md=,
-=doc/plugins/hermes.md= and =doc/plugins/kiro.md=.
+harness plugins are documented in [[file:doc/plugins/opencode.org][opencode]],
+[[file:doc/plugins/hermes.org][hermes]] and [[file:doc/plugins/kiro.org][kiro]].
 
 Load a directory with =selfdidactic.timetable/load-dir=: it reads every
 =*.edn= file in sorted name order, merges them, and validates the result.
@@ -455,7 +455,7 @@ your checkout:
   failure, with the failure message); review, commit and merge from there, and
   clean up with =git worktree remove <path>=.
 - An unfinished run's worktree is re-used when the run is resumed or
-  restarted (see [[*Resuming and restarting a run][Resuming and restarting a run]]); it keeps the =HEAD= of
+  restarted (see [[#resuming-and-restarting-a-run][Resuming and restarting a run]]); it keeps the =HEAD= of
   the original run, so it does not pick up newer commits.
 - Because the worktree is built from =HEAD=, agents do not see your
   uncommitted changes (nor untracked files). A checkout with uncommitted
@@ -770,13 +770,15 @@ $ clojure -M:run
 JavaFX windows use the circuit mark from the loading graphic as their icon.
 For a Linux application-menu entry, edit the paths in
 [[file:contrib/linux/switchfield.desktop][the desktop file template]]; the
-[[file:contrib/linux/README.md][Linux icon instructions]] explain which PNG to copy.
+[[file:contrib/linux/README.org][Linux icon instructions]] explain which PNG to copy.
+Install the icon at =$XDG_DATA_HOME/icons/switchfield.png=, falling back to
+=~/.local/share/icons/switchfield.png= when =XDG_DATA_HOME= is unset or empty.
 These files do not install or register anything automatically.
 
 For startup measurements, set =SWITCHFIELD_STARTUP_TIMING=1= before launching.
 It prints elapsed JVM times to stderr for the splash, Clojure loading, project
 selection, and UI readiness. Ordinary launches print no timing events. See
-[[file:docs/startup-performance.md][startup measurements and reproduction commands]].
+[[file:docs/startup-performance.org][startup measurements and reproduction commands]].
 
 The native regression tests use disposable Git projects and preferences. After
 compiling the frontend, run them on a graphical desktop with:
