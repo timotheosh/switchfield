@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22', cache: npm}
       - uses: DeLaGuardo/setup-clojure@13.2
-        with: {cli: latest}
+        with: {cli: '1.12.8.1686'}
       - uses: actions/cache@v4
         with:
           path: |
@@ -60,7 +60,7 @@ jobs:
           java-version: '21'
           architecture: ${{ matrix.arch }}
       - uses: DeLaGuardo/setup-clojure@13.2
-        with: {cli: latest}
+        with: {cli: '1.12.8.1686'}
       - uses: actions/cache@v4
         with:
           path: |
