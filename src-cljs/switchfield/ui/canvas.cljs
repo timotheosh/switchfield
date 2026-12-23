@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [reagent.core :as r]
             [selfdidactic.ui.model :as model]
+            [switchfield.ui.dropdown :as dropdown]
             [switchfield.ui.state :as state]))
 
 (defonce dragging (r/atom nil))
@@ -16,11 +17,11 @@
         agents (distinct (keep :agent (take i steps)))
         max-n  (:max cur)]
     [:div.row
-     [:label "Redirect to "
-      [:select {:value (or (some-> (:agent cur) name) "")
-                :on-change #(redirect i (.. % -target -value))}
-       [:option {:value ""} "none"]
-       (for [a agents] ^{:key a} [:option {:value (name a)} (name a)])]]
+     [:div.field-label "Redirect to "
+      [dropdown/select {:aria-label "Redirect to" :value (or (some-> (:agent cur) name) "")
+                        :on-change #(redirect i %)
+                        :options (into [{:value "" :label "none"}]
+                                       (map (fn [a] {:value (name a) :label (name a)})) agents)}]]
      (when cur
        [:label " max "
         ^{:key (str i "-" max-n)}

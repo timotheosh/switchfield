@@ -3,6 +3,7 @@
             [reagent.core :as r]
             [selfdidactic.ui.model :as model]
             [switchfield.ui.api :as api]
+            [switchfield.ui.dropdown :as dropdown]
             [switchfield.ui.state :as state]))
 
 ;; One row per form field: :path inside the item, :kind, :req (blank is ignored).
@@ -79,16 +80,16 @@
                    [:button {:type "button" :disabled off? :aria-label (str "Remove skill " (name sk))
                              :on-click #(put! (remove #{sk} v))} "×"]])
      (when (empty? v) [:span.muted "No skills."])
-     [:select {:disabled off? :value "" :aria-label "Add skill"
-               :on-change #(let [t (.-target %) x (.-value t)]
-                             (set! (.-value t) "")
-                             (cond (= "+new" x) (reset! creating-skill {:root root :nm nm :v v})
-                                   (seq x) (put! (conj (vec v) (keyword x)))))}
-      [:option {:value ""} "Add a skill…"]
-      (for [o (sort (keys (:skills merged)))]
-        ^{:key o} [:option {:value (name o) :disabled (contains? have o)}
-                   (str (name o) (when (contains? have o) " (added)"))])
-      [:option {:value "+new"} "＋ Create new skill…"]]
+     [dropdown/select
+      {:disabled off? :value "" :aria-label "Add skill"
+       :on-change (fn [x]
+                    (cond (= "+new" x) (reset! creating-skill {:root root :nm nm :v v})
+                          (seq x) (put! (conj (vec v) (keyword x)))))
+       :options (concat [{:value "" :label "Add a skill…"}]
+                        (for [o (sort (keys (:skills merged)))]
+                          {:value (name o) :disabled (contains? have o)
+                           :label (str (name o) (when (contains? have o) " (added)"))})
+                        [{:value "+new" :label "＋ Create new skill…"}])}]
      (when-let [{r :root n :nm cur :v} @creating-skill]
        (when (and (= r root) (= n nm))
          [:div.modal-backdrop {:on-click #(reset! creating-skill nil)}
@@ -105,13 +106,15 @@
   [commit! root nm v merged off?]
   (let [put! (fn [p] (commit! [:prompt] p))]
     [:span
-     [:select {:disabled off? :value (or (some-> v name) "") :aria-label "Prompt"
-               :on-change #(let [x (.. % -target -value)]
-                             (cond (= "+new" x) (reset! creating-prompt {:root root :nm nm}) (seq x) (put! (keyword x))))}
-      (when (nil? v) [:option {:value ""} "Select a prompt…"])
-      (for [o (distinct (concat (sort (keys (:prompts merged))) (some-> v vector)))]
-        ^{:key o} [:option {:value (name o)} (name o)])
-      [:option {:value "+new"} "＋ Create new prompt…"]]
+     [dropdown/select
+      {:disabled off? :value (or (some-> v name) "") :aria-label "Prompt"
+       :on-change (fn [x]
+                    (cond (= "+new" x) (reset! creating-prompt {:root root :nm nm})
+                          (seq x) (put! (keyword x))))
+       :options (concat (when (nil? v) [{:value "" :label "Select a prompt…"}])
+                        (for [o (distinct (concat (sort (keys (:prompts merged))) (some-> v vector)))]
+                          {:value (name o) :label (name o)})
+                        [{:value "+new" :label "＋ Create new prompt…"}])}]
      (when-let [{r :root n :nm} @creating-prompt]
        (when (and (= r root) (= n nm))
          [:div.modal-backdrop {:on-click #(reset! creating-prompt nil)}
@@ -156,7 +159,8 @@
               ^{:key k} [:input {:type type :disabled off? :default-value (if (nil? v) "" (str v))
                                  :min (:min f)
                                  :on-blur #(edit! commit! item f (.. % -target -value))}])]
-    [:div.row [:label (str/join " " (map name path)) " "
+    [:div.row [(if (#{:harness :enum :prompt :skills} kind) :div.field-label :label)
+               (str/join " " (map name path)) " "
                (case kind
                  :text (txt "text")
                  :num  (txt "number")
@@ -168,9 +172,13 @@
                  (let [os (if (= :harness kind)
                             (distinct (concat (when (nil? v) [""]) (map name (keys (:harnesses merged))) (some-> v name vector)))
                             opts)]
-                   ^{:key k} [:select {:disabled off? :value (or (some-> v name) "")
-                                       :on-change #(edit! commit! item f (.. % -target -value))}
-                              (for [o os] ^{:key o} [:option {:value o} (cond (and (= "" o) (= :harness kind)) "—" (= "" o) "none" :else o)])]))]]))
+                   ^{:key k} [dropdown/select
+                             {:disabled off? :value (or (some-> v name) "")
+                              :aria-label (str/join " " (map name path))
+                              :on-change #(edit! commit! item f %)
+                              :options (for [o os]
+                                         {:value o :label (cond (and (= "" o) (= :harness kind)) "—"
+                                                               (= "" o) "none" :else o)})}]))]]))
 
 (defn- confirm-post! [msg path body]
   (state/confirm! msg #(state/post-view! path body)))

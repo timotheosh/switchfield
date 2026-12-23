@@ -66,14 +66,20 @@ main ul > li { display:flex; gap:.5rem; align-items:center; padding:.45rem .7rem
 .top { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; margin-bottom:1rem; }
 .top h1 { flex:1; margin:0; overflow-wrap:anywhere; }
 .theme { display:inline-flex; align-items:center; gap:.4rem; color:var(--muted); font-size:.9em; white-space:nowrap; }
-.theme-dropdown { position:relative; color:var(--fg); }
-.theme-dropdown > summary { display:flex; align-items:center; justify-content:space-between; gap:1rem; box-sizing:border-box; min-width:7.5rem; padding:.3rem .5rem; cursor:pointer; list-style:none; background:var(--card); border:1px solid var(--line); border-radius:var(--radius); }
-.theme-dropdown > summary::-webkit-details-marker { display:none; }
-.theme-arrow { color:var(--muted); }
-.theme-options { position:absolute; top:calc(100% + .3rem); right:0; z-index:6; min-width:100%; box-sizing:border-box; padding:.25rem; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:var(--radius); box-shadow:0 6px 20px rgb(0 0 0 / .2); }
-.theme-options button { display:block; width:100%; text-align:left; border-color:transparent; }
-.theme-options button[aria-pressed=true] { background:var(--accent); color:var(--on-accent); }
-.theme-options button:hover, .theme-options button:focus-visible { border-color:var(--accent); }
+/* Shared HTML dropdowns avoid platform-native popup colors. */
+.dropdown { position:relative; display:inline-block; vertical-align:middle; min-width:0; max-width:100%; color:var(--fg); font-weight:normal; }
+.dropdown > summary { display:flex; align-items:center; justify-content:space-between; gap:1rem; box-sizing:border-box; min-width:7.5rem; padding:.3rem .5rem; cursor:pointer; list-style:none; background:var(--card); border:1px solid var(--line); border-radius:var(--radius); }
+.dropdown > summary::-webkit-details-marker { display:none; }
+.dropdown > summary[aria-disabled=true] { opacity:.5; cursor:not-allowed; }
+.dropdown-value { overflow-wrap:anywhere; min-width:0; }
+.dropdown-arrow { color:var(--muted); flex-shrink:0; }
+.dropdown[open] { z-index:6; }
+.dropdown-options { position:absolute; top:calc(100% + .3rem); left:0; z-index:6; min-width:100%; width:max-content; max-width:min(36rem,80vw); max-height:18rem; overflow:auto; box-sizing:border-box; padding:.25rem; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:var(--radius); box-shadow:0 6px 20px rgb(0 0 0 / .2); }
+.dropdown-options button { display:block; width:100%; text-align:left; white-space:normal; overflow-wrap:anywhere; border-color:transparent; }
+.dropdown-options button[aria-pressed=true] { background:var(--accent); color:var(--on-accent); }
+.dropdown-options button:hover:not(:disabled), .dropdown-options button:focus-visible { border-color:var(--accent); }
+.dropdown > summary[aria-disabled=true] + .dropdown-options { display:none; }
+.theme-dropdown .dropdown-options { left:auto; right:0; }
 .help { max-width:48rem; }
 .help section { margin:1.5rem 0; }
 
@@ -81,6 +87,7 @@ main ul > li { display:flex; gap:.5rem; align-items:center; padding:.45rem .7rem
 .steps { gap:.5rem; margin:.2rem 0 1rem; color:var(--muted); }
 .steps span:not(.muted) { color:var(--accent); font-weight:600; }
 .node label { display:inline-flex; align-items:center; gap:.35rem; }
+.field-label { display:inline-flex; align-items:center; gap:.35rem; }
 .node textarea { width:min(32rem,100%); font-family:ui-monospace,monospace; }
 .node input[type=checkbox] { accent-color:var(--accent); }
 h4 { margin:1.2rem 0 .4rem; font-size:.85em; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
@@ -143,9 +150,9 @@ svg.flow { display:block; }
 .flow .fnode.sel text { fill:var(--on-accent); font-weight:600; }
 
 /* aligned label/control rows */
-.node label.f { display:grid; grid-template-columns:6rem minmax(0,1fr); gap:.5rem; align-items:center; margin:.4rem 0; max-width:42rem; }
-.node label.f > span { color:var(--muted); }
-.node label.f > input[type=text], .node label.f > select { width:100%; box-sizing:border-box; }
+.node .f { display:grid; grid-template-columns:6rem minmax(0,1fr); gap:.5rem; align-items:center; margin:.4rem 0; max-width:42rem; }
+.node .f > span { color:var(--muted); }
+.node .f > input[type=text], .node .f > .dropdown { width:100%; box-sizing:border-box; }
 .modal .row input[type=text], .modal .row textarea { box-sizing:border-box; }
 .modal .row:has(input[placeholder=name]) input { width:100%; max-width:24rem; }
 

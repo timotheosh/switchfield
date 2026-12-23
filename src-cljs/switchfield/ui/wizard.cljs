@@ -7,6 +7,7 @@
             [selfdidactic.ui.model :as model]
             [switchfield.ui.canvas :as canvas]
             [switchfield.ui.panels :as panels]
+            [switchfield.ui.dropdown :as dropdown]
             [switchfield.ui.state :as state]))
 
 ;; ---- autosave ----
@@ -231,16 +232,17 @@
 (defn- opt-select
   "A select over opts; nil value shows placeholder. on-new adds a create option (it never becomes the value)."
   [label value opts on-change off? placeholder & [on-new]]
-  [:label.f [:span label]
-   [:select {:value (or (some-> value name) "") :disabled off?
-             :on-change #(let [t (.-target %) v (.-value t)]
-                           (if (= "+new" v)
-                             (do (set! (.-value t) (or (some-> value name) "")) (on-new))
-                             (on-change (when-not (str/blank? v) (keyword v)))))}
-    (when (nil? value) [:option {:value ""} placeholder])
-    (for [o (distinct (concat (map name opts) (some-> value name vector)))]
-      ^{:key o} [:option {:value o} o])
-    (when on-new [:option {:value "+new"} (str "＋ Create new " (str/lower-case label) "…")])]])
+  [:div.f [:span label]
+   [dropdown/select
+    {:value (or (some-> value name) "") :disabled off? :aria-label label
+     :on-change (fn [v]
+                  (if (= "+new" v)
+                    (on-new)
+                    (on-change (when-not (str/blank? v) (keyword v)))))
+     :options (concat (when (nil? value) [{:value "" :label placeholder}])
+                      (for [o (distinct (concat (map name opts) (some-> value name vector)))]
+                        {:value o :label o})
+                      (when on-new [{:value "+new" :label (str "＋ Create new " (str/lower-case label) "…")}]))}]])
 
 (defn- split-args
   "Split a command line into args on whitespace; quotes group words."
@@ -275,12 +277,13 @@
         mx      (:max cur)]
     (when (or cur (seq targets))
       [:<>
-       [:label.f [:span "Redirect to"]
-        [:select {:disabled off? :value (or (some-> (:agent cur) name) "")
-                  :on-change #(change! model/draft-set-redirect i (.. % -target -value))}
-         [:option {:value ""} "No redirect"]
-         (for [j targets :let [a (name (:agent (nth steps j)))]]
-           ^{:key j} [:option {:value a} (str (names j) " (step " (inc j) ")")])]]
+       [:div.f [:span "Redirect to"]
+        [dropdown/select
+         {:disabled off? :value (or (some-> (:agent cur) name) "") :aria-label "Redirect to"
+          :on-change #(change! model/draft-set-redirect i %)
+          :options (cons {:value "" :label "No redirect"}
+                         (for [j targets :let [a (name (:agent (nth steps j)))]]
+                           {:value a :label (str (names j) " (step " (inc j) ")")}))}]]
        (when (and cur (not (contains? (nth steps i) :command)))
          (let [verdict (:verdict (nth steps i))]
            [:label.f [:span "Verdict key"]
@@ -371,12 +374,13 @@
             (let [names   (flow/step-names steps)
                   targets (sort (vals (into {} (for [[j st] (map-indexed vector steps) :when (:agent st)] [(:agent st) j]))))]
               (when (seq targets)
-                [:label.f [:span "Redirect to"]
-                 [:select {:disabled off? :value (or @redirect "")
-                           :on-change #(reset! redirect (not-empty (.. % -target -value)))}
-                  [:option {:value ""} "No redirect"]
-                  (for [j targets :let [a (name (:agent (nth steps j)))]]
-                    ^{:key j} [:option {:value a} (str (names j) " (step " (inc j) ")")])]]))]
+                [:div.f [:span "Redirect to"]
+                 [dropdown/select
+                  {:disabled off? :value (or @redirect "") :aria-label "Redirect to"
+                   :on-change #(reset! redirect (not-empty %))
+                   :options (cons {:value "" :label "No redirect"}
+                                  (for [j targets :let [a (name (:agent (nth steps j)))]]
+                                    {:value a :label (str (names j) " (step " (inc j) ")")}))}]]))]
            [:label.f [:span "Command"]
             [:input {:type "text" :disabled off? :placeholder "e.g. mvn test -q" :auto-focus true
                      :value @cmd :on-change #(reset! cmd (.. % -target -value))}]])

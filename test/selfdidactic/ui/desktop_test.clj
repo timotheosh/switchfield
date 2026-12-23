@@ -81,10 +81,10 @@
         (is (= :ok (:process (harness/start argv root)))))
       (io/make-parents (io/file root ".switchfield/pipelines.edn"))
       (spit (io/file root ".switchfield/pipelines.edn")
-            "{:pipelines {:sample {:steps [{:command {:args [\"true\"]}}]}} :agents {:review-agent {:harness :hermes :model \"test\" :prompt :p}} :prompts {:p {:path \"p.md\"}}}")
+            "{:pipelines {:sample {:steps [{:command {:args [\"true\"]}}]}} :agents {:review-agent {:harness :hermes :model \"test\" :prompt :p :skills [:attached]}} :prompts {:p {:path \"p.md\"} :q {:path \"q.md\"}} :skills {:attached {:path \"attached\"} :extra {:path \"extra\"}} :harnesses {:test-shell {:command \"true\"}}}")
       (doseq [[phase probe] (concat
                              (map #(vector % "selfdidactic.ui.desktop-probe")
-                                  ["theme-dropdown" "save-close" "reopen" "failed-close" "blur-close"])
+                                  ["theme-dropdown" "save-close" "reopen" "failed-close" "blur-close" "shared-dropdowns"])
                              (map #(vector % "selfdidactic.ui.project-probe")
                                   ["projects" "last" "unavailable" "empty" "window-choice"
                                    "loading-project" "loading-picker" "loading-cancel" "loading-error"]))]
