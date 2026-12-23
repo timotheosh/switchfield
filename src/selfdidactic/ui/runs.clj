@@ -54,6 +54,50 @@
                 (seq more) (recur (rest more) (conj out canon (abs (first more))))
                 :else (recur more out)))))))
 
+(defn spec-supplied?
+  "True when the server's own args already name a spec or a config file."
+  [args]
+  (boolean (some #{"--spec" "--config"} (child-args args "."))))
+
+(defn spec-title
+  "The first non-blank line of a spec, without heading marks, at most 80 characters."
+  [text]
+  (let [line  (->> (str/split-lines text) (map str/trim) (remove str/blank?) first)
+        title (str/replace (or line "") #"^[#*\s]+" "")]
+    (if (str/blank? title) "(untitled)" (subs title 0 (min 80 (count title))))))
+
+(defn spec-file-name
+  "A new spec's immutable file name: <yyyyMMdd-HHmmssSSS>-<slug of its title>.md."
+  [text ^java.time.LocalDateTime now]
+  (let [slug (-> (spec-title text) str/lower-case (str/replace #"[^a-z0-9]+" "-")
+                 (str/replace #"^-+|-+$" ""))]
+    (str (.format now (java.time.format.DateTimeFormatter/ofPattern "yyyyMMdd-HHmmssSSS"))
+         "-" (subs slug 0 (min 40 (count slug))) ".md")))
+
+(defn specs-dir [root] (io/file root ".switchfield" "specs"))
+
+(defn spec-file
+  "The saved spec named id, or nil when id is not a plain file name of an existing spec."
+  [root id]
+  (when (and (string? id) (re-matches #"[A-Za-z0-9._-]+\.md" id))
+    (let [f (io/file (specs-dir root) id)] (when (.isFile f) f))))
+
+(defn list-specs
+  "Saved specs, newest first: [{:id :title :modified ms}]."
+  [root]
+  (->> (.listFiles (specs-dir root))
+       (filter #(and (.isFile ^java.io.File %) (str/ends-with? (.getName ^java.io.File %) ".md")))
+       (sort-by #(.getName ^java.io.File %) #(compare %2 %1))
+       (mapv (fn [^java.io.File f] {:id (.getName f) :title (spec-title (slurp f)) :modified (.lastModified f)}))))
+
+(defn save-spec!
+  "Write text as a new immutable spec; the file."
+  [root text]
+  (let [f (io/file (specs-dir root) (spec-file-name text (java.time.LocalDateTime/now)))]
+    (io/make-parents f)
+    (spit f text)
+    f))
+
 (defn- windows? []
   (str/starts-with? (System/getProperty "os.name") "Windows"))
 
