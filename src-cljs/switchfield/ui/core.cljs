@@ -4,6 +4,7 @@
             [reagent.dom.client :as rdc]
             [selfdidactic.ui.desktop-model :as desktop-model]
             [switchfield.ui.api :as api]
+            [switchfield.ui.dropdown :as dropdown]
             [switchfield.ui.help :as help]
             [switchfield.ui.panels :as panels]
             [switchfield.ui.pipelines :as pipelines]
@@ -48,64 +49,14 @@
     (try (js-invoke host "saveTheme" @selected-theme)
          (catch :default error (state/fail! error)))))
 
-(def ^:private theme-options
-  [["system" "System"] ["light" "Light"] ["dark" "Dark"]])
-
-(defn- close-theme! [menu focus?]
-  (set! (.-open menu) false)
-  (when focus? (.focus (.querySelector menu "summary"))))
-
-(defn- theme-key! [event]
-  (let [menu (.closest (.-target event) "details")
-        buttons (vec (array-seq (.querySelectorAll menu "button")))
-        index (.indexOf buttons (.-target event))
-        key (.-key event)]
-    (cond
-      (= "Tab" key)
-      ;; Wait for keyboard focus to move. WebView can blur the summary with
-      ;; no relatedTarget on mouse-down; closing on blur would swallow clicks.
-      (js/setTimeout #(when-not (.contains menu (.-activeElement js/document))
-                        (close-theme! menu false)) 0)
-
-      (= "Escape" key)
-      (do (.preventDefault event) (close-theme! menu true))
-
-      (#{"ArrowDown" "ArrowUp" "Home" "End"} key)
-      (let [n (count buttons)
-            next-index (case key
-                         "Home" 0
-                         "End" (dec n)
-                         "ArrowDown" (mod (inc index) n)
-                         "ArrowUp" (if (neg? index) (dec n) (mod (dec index) n)))]
-        (.preventDefault event)
-        (set! (.-open menu) true)
-        (.focus (nth buttons next-index))))))
-
 (defn- theme-select []
-  (r/with-let [node (atom nil)
-               outside! (fn [event]
-                          (when-let [menu @node]
-                            (when-not (.contains menu (.-target event))
-                              (close-theme! menu false))))
-               _ (.addEventListener js/document "click" outside!)]
-    [:div.theme
-     [:span#theme-label "Theme"]
-     [:details.theme-dropdown
-      {:ref #(reset! node %)
-       :on-key-down theme-key!}
-      [:summary {:aria-labelledby "theme-label theme-value"}
-       [:span#theme-value (some (fn [[value label]] (when (= value @selected-theme) label)) theme-options)]
-       [:span.theme-arrow {:aria-hidden true} "▾"]]
-      [:div.theme-options {:role "group" :aria-labelledby "theme-label"}
-       (for [[value label] theme-options]
-         ^{:key value}
-         [:button {:type "button" :data-theme-choice value
-                   :aria-pressed (= value @selected-theme)
-                   :on-click #(let [menu (.closest (.-target %) "details")]
-                                (set-theme! value)
-                                (close-theme! menu true))}
-          label])]]]
-    (finally (.removeEventListener js/document "click" outside!))))
+  [:div.theme
+   [:span "Theme"]
+   [dropdown/select {:class "theme-dropdown" :aria-label "Theme"
+                     :value @selected-theme :on-change set-theme!
+                     :options [{:value "system" :label "System"}
+                               {:value "light" :label "Light"}
+                               {:value "dark" :label "Dark"}]}]])
 
 (defn- set-desktop-appearance! [choice system-theme]
   (reset! selected-theme (desktop-model/theme-choice choice))
