@@ -117,7 +117,8 @@
   Process :log path}. On Unix the child ignores SIGINT/SIGHUP (sh traps them, java keeps
   them ignored), so stopping the server from its terminal leaves it running.
   On Windows launch Java directly, without relying on a Unix shell.
-  Its output goes to <dir>/logs/ui-run.log. :java replaces the java binary
+  Its output goes to <dir>/logs/ui-run.log, which each run starts afresh
+  (the run record keeps the history). :java replaces the java binary
   (tests pass a stub); it is still launched."
   [{:keys [root dir args pipeline restart? worktree? java]}]
   (let [windows (windows?)
@@ -139,7 +140,7 @@
     (let [builder (-> (ProcessBuilder. ^java.util.List argv)
                 (.directory (io/file root))
                 (.redirectErrorStream true)
-                (.redirectOutput (java.lang.ProcessBuilder$Redirect/appendTo log)))
+                (.redirectOutput (java.lang.ProcessBuilder$Redirect/to log)))
           _ (when-not windows
               (.redirectInput builder (java.lang.ProcessBuilder$Redirect/from (io/file "/dev/null"))))
           p (.start builder)]

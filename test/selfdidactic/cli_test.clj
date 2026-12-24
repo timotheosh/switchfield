@@ -438,3 +438,13 @@
       (is (str/includes? (first (:errors c)) (str "--headless cannot be combined with " (first (str/split (first flags) #"="))))
           (pr-str flags))
       (is (= 2 (:exit-code (sut/execute-command! c)))))))
+
+(deftest unreadable-specification-names-its-path
+  (let [path "/nonexistent/spec.md"]
+    (is (str/ends-with? (ex-message (try (sut/load-specification! path)
+                                         (catch clojure.lang.ExceptionInfo e e)))
+                        path))))
+
+(deftest timestamped-leads-with-the-log-line-time
+  (is (= "13:05:30 Error: x"
+         (sut/timestamped "Error: x" (java.time.LocalTime/of 13 5 30)))))
