@@ -20,6 +20,7 @@
                {:path [:expects] :kind :enum :opts ["" "findings"]}
                {:path [:max-violation-retries] :kind :num :min 0}]
    :harnesses [{:path [:command] :kind :text :req true}
+               {:path [:path] :kind :text}
                {:path [:model :parameter] :kind :text}
                {:path [:extra-params] :kind :lines}]
    :prompts   [{:path [:path] :kind :text :req true}]
@@ -324,10 +325,13 @@
     [:div.node
      [:h3 (name nm) " " [:span.badge (if builtin? "built-in" (some-> (dir-of (:winner owner)) name))]]
      (when-not (or builtin? compact?) [buttons root nm (model/item-layers owner fragments) off? refs])
-     (for [f (fields root)] ^{:key (:path f)} [field (saved-commit root nm) root nm item ro? merged f])
+     (for [f (fields root)]
+       ^{:key (:path f)}
+       [field (saved-commit root nm) root nm item
+        (or off? (and builtin? (not= [:path] (:path f)))) merged f])
      (when (#{:prompts :skills} root)
        ^{:key (str root nm (:path item))} [item-text root nm ro?])
-     (when builtin? [:div.muted "Built-in default; not editable. Define another harness for different options."])
+     (when builtin? [:div.muted "Built-in default: only its Path can be changed. Define another harness for different options."])
      (when (and (some? refs) (not compact?))
        [:div.muted (if (empty? refs) "Not used yet."
                        (str "Used by " (if (= :agents root) "pipelines" "agents") ": " (str/join ", " (map name refs))))])

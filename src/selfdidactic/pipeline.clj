@@ -237,11 +237,11 @@
                           (render-context context)])))
 
 (defn agent-harness
-  "Calculate the agent's harness, running the agent's own :path (a leading ~/
-  is the home directory) instead of the harness's :command when it has one. The
-  harness itself, built-in or not, is left as defined."
+  "Calculate the agent's harness, running the agent's own :path, else the
+  harness's :path (a leading ~/ is the home directory), instead of the
+  harness's :command. The harness itself, built-in or not, is left as defined."
   [agent harness]
-  (if-let [path (:path agent)]
+  (if-let [path (or (:path agent) (:path harness))]
     (assoc harness :command (if (str/starts-with? path "~/")
                               (str (System/getProperty "user.home") (subs path 1))
                               path))
