@@ -184,8 +184,9 @@
   (state/confirm! msg #(state/post-view! path body)))
 
 (defn buttons
-  "Remove branch override, or Delete and (repo-wide only) Create branch override."
-  [root nm layers off?]
+  "Remove branch override, or Delete and (repo-wide only) Create branch override.
+  Delete is disabled while refs (what uses the item) is not empty."
+  [root nm layers off? & [refs]]
   (let [item [root nm]]
     [:div.row
      (case layers
@@ -195,7 +196,8 @@
                      "Remove branch override"]
               [:span.muted " the repo-wide definition will show again"]]
        [:span
-        [:button {:disabled off?
+        [:button {:disabled (or off? (seq refs))
+                  :title (when (seq refs) (str "In use by " (str/join ", " (map name refs))))
                   :on-click #(state/confirm! (str "Delete " nm "?")
                                                 (fn [] (swap! selected dissoc root)
                                                   (state/apply! [{:op :dissoc-in :path [root nm]}])))}
@@ -287,15 +289,6 @@
              (when dirty? [:span.muted " unsaved changes"])
              (when error [:span.problem (str " " error)])]])]))))
 
-(defn- used-by
-  "Names of what refers to root/nm: pipelines (agents, prompts) or agents (harnesses)."
-  [merged root nm]
-  (case root
-    :agents (sort (for [[pn {:keys [steps]}] (:pipelines merged) :when (some #(= nm (:agent %)) steps)] pn))
-    :prompts (sort (for [[an a] (:agents merged) :when (= nm (:prompt a))] an))
-    :harnesses (sort (for [[an a] (:agents merged) :when (= nm (:harness a))] an))
-    nil))
-
 (defonce ^:private adding (r/atom nil)) ; the root whose "New" form is open in the workspace
 
 (def ^:private singular {:agents "agent" :harnesses "harness" :prompts "prompt" :skills "skill"})
@@ -310,17 +303,17 @@
         builtin? (and (= :harnesses root) (contains? (set (:builtin view)) nm))
         ro?    (or off? builtin?)
         owner  (get owners [root nm])
-        refs   (used-by merged root nm)]
+        refs   (model/used-by merged root nm)]
     [:div.node
      [:h3 (name nm) " " [:span.badge (if builtin? "built-in" (some-> (dir-of (:winner owner)) name))]]
-     (when-not (or builtin? compact?) [buttons root nm (model/item-layers owner fragments) off?])
+     (when-not (or builtin? compact?) [buttons root nm (model/item-layers owner fragments) off? refs])
      (for [f (fields root)] ^{:key (:path f)} [field (saved-commit root nm) root nm item ro? merged f])
      (when (#{:prompts :skills} root)
        ^{:key (str root nm (:path item))} [item-text root nm ro?])
      (when builtin? [:div.muted "Built-in default; not editable. Define another harness for different options."])
      (when (and (some? refs) (not compact?))
        [:div.muted (if (empty? refs) "Not used yet."
-                       (str "Used by " (if (= :harnesses root) "agents" "pipelines") ": " (str/join ", " (map name refs))))])
+                       (str "Used by " (if (= :agents root) "pipelines" "agents") ": " (str/join ", " (map name refs))))])
      (for [[i p] (map-indexed vector (filter #(and (= root (:root %)) (= nm (first (:path %)))) problems))]
        ^{:key i} [:div.problem (pr-str p)])]))
 

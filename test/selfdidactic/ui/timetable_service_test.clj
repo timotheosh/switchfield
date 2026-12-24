@@ -258,3 +258,18 @@
       (is (re-find #"read-only" (:error (svc/apply-ops! root "main" [op])))))
     (is (re-find #"read-only" (:error (svc/create-override! root "main" [:harnesses :kiro]))))
     (is (nil? (:error (svc/apply-ops! root "main" [{:op :assoc-in :path [:harnesses :mine] :value {:command "m"}}]))))))
+
+(deftest used-items-cannot-be-deleted
+  (let [root (project)
+        del  #(svc/apply-ops! root "main" [{:op :dissoc-in :path %}])]
+    (is (= "reviewer is in use by pipelines: development" (:error (del [:agents :reviewer]))))
+    (is (= "test-writer is in use by agents: test-writer" (:error (del [:prompts :test-writer]))))
+    (is (= "opencode is in use by agents: flow-diagrammer, implementer, maintainability-reviewer, reviewer, test-writer"
+           (:error (del [:harnesses :opencode]))))
+    (is (some? (get-in (svc/view root "main") [:merged :agents :reviewer])) "nothing was written")
+    (testing "skills count as used by agents, and redirect targets as used"
+      (is (= [:a] (model/used-by {:agents {:a {:skills [:s]}}} :skills :s)))
+      (is (= [:p] (model/used-by {:pipelines {:p {:steps [{:agent :r :redirect {:agent :i}}]}}} :agents :i))))
+    (testing "unused items delete"
+      (svc/apply-ops! root "main" [{:op :assoc-in :path [:prompts :spare] :value {:path "prompts/spare.md"}}])
+      (is (nil? (:error (del [:prompts :spare])))))))

@@ -5,7 +5,8 @@
             [selfdidactic.pipeline :as pipeline]
             [selfdidactic.runner :as runner]
             [selfdidactic.timetable :as timetable]
-            [selfdidactic.ui.fragments :as fragments]))
+            [selfdidactic.ui.fragments :as fragments]
+            [selfdidactic.ui.model :as model]))
 
 (defn- read-one-map
   "Read text that must hold exactly one EDN form, a map."
@@ -132,10 +133,23 @@
                 {:frags (:frags r) :files (conj files (:file r))})))
           {:frags (fragment-files root branch) :files #{}} ops)))
 
+(defn- in-use-error
+  "A message when an op deletes a whole agent, prompt, skill or harness that a
+  defined pipeline or agent still refers to, else nil."
+  [merged ops]
+  (first (for [{:keys [op path]} ops
+               :when (and (= :dissoc-in op) (= 2 (count path)))
+               :let [[root nm] path
+                     refs (model/used-by merged root nm)]
+               :when (seq refs)]
+           (str (name nm) " is in use by " (if (= :agents root) "pipelines" "agents")
+                ": " (clojure.string/join ", " (map name refs))))))
+
 (defn apply-ops!
   "Apply ops in order to the fragment that owns each path; write only if all apply."
   [root branch ops]
-  (let [r (run-ops root branch ops)]
+  (let [r (or (some->> (in-use-error (:merged (view root branch)) ops) (hash-map :error))
+              (run-ops root branch ops))]
     (if (:error r)
       r
       (or (write! root branch (:frags r) (:files r))

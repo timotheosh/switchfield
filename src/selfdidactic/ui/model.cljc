@@ -114,6 +114,20 @@
      :problems problems
      :error (or error (when-not (map? view) "The pipeline could not be checked."))}))
 
+(defn used-by
+  "Sorted names of what refers to root/nm in a merged timetable: pipelines (agents),
+  agents (prompts, harnesses, skills); nil for other roots."
+  [merged root nm]
+  (let [agents-with (fn [f] (sort (for [[an a] (:agents merged) :when (f a)] an)))]
+    (case root
+      :agents (sort (for [[pn {:keys [steps]}] (:pipelines merged)
+                          :when (some #(or (= nm (:agent %)) (= nm (get-in % [:redirect :agent]))) steps)]
+                      pn))
+      :prompts (agents-with #(= nm (:prompt %)))
+      :harnesses (agents-with #(= nm (:harness %)))
+      :skills (agents-with #(some #{nm} (:skills %)))
+      nil)))
+
 (defn item-layers
   "Which fragment layers define an item: :repo-only, :both or :branch-only.
   owner is the item's :owners entry; frags the view's :fragments."
