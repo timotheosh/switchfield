@@ -93,3 +93,14 @@
       (is (.waitFor process 5 java.util.concurrent.TimeUnit/SECONDS))
       (when (.isAlive process) (.destroyForcibly process))
       (is (= "-cp" (first (str/split-lines (slurp log))))))))
+
+(deftest each-run-starts-a-fresh-log
+  (let [d (tmp) root (tmp)
+        stub (io/file d "stub.sh")
+        log (io/file d "logs" "ui-run.log")]
+    (spit stub "#!/bin/sh\necho new\n")
+    (.setExecutable stub true)
+    (io/make-parents log)
+    (spit log "stale error from an earlier run\n")
+    (.waitFor ^Process (:process (runs/start-run! {:root root :dir d :java (str stub) :pipeline :dev})))
+    (is (= "new\n" (slurp log)))))

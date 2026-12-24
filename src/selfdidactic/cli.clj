@@ -233,7 +233,7 @@
                       {:kind :unsupported-format
                        :path path})))
     (when-not (and (.isFile file) (.canRead file))
-      (throw (ex-info "path is not a readable regular file"
+      (throw (ex-info (str "path is not a readable regular file: " path)
                       {:kind :unreadable-file
                        :path path})))
     {:path path
@@ -423,15 +423,21 @@
     :ui (ui-response! command)
     :desktop (desktop-response! (:startup-window command))))
 
+(defn timestamped
+  "Calculate `text` led by the time, in the format the log lines already use."
+  [text ^java.time.LocalTime now]
+  (str (.format now (java.time.format.DateTimeFormatter/ofPattern "HH:mm:ss")) " " text))
+
 (defn emit-response!
-  "Write response data to the appropriate output streams."
+  "Write response data to the appropriate output streams; stderr leads with the
+  time, like every other log line."
   [{:keys [stdout stderr]}]
   (when stdout
     (println stdout)
     (flush))
   (when stderr
     (binding [*out* *err*]
-      (println stderr)
+      (println (timestamped stderr (java.time.LocalTime/now)))
       (flush))))
 
 (defn- resolve-configured!
