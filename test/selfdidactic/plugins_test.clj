@@ -39,20 +39,33 @@
   (let [agent {:model "m" :description "Reviews code"}
         profile #(-> (sut/step-command! {:plugin %} harness :reviewer agent "Task")
                      :agent-profile)]
-    (is (= {:directory [".opencode" "agents"] :suffix ".md" :id "switchfield-reviewer"
+    (is (= {:directory [".opencode" "agents"] :skills-directory [".opencode" "skills"]
+            :suffix ".md" :id "switchfield-reviewer"
             :contents (str "---\nmode: primary\ndescription: \"Reviews code\""
                            "\nmodel: \"m\"\n---\n")}
            (profile "opencode")))
     (let [{:keys [directory suffix contents]} (profile "kiro")]
       (is (= [".kiro" "agents"] directory))
       (is (= ".json" suffix))
-      (is (= {:model "m" :description "Reviews code" :prompt ""}
+      (is (= {:name "switchfield-reviewer" :model "m" :description "Reviews code" :prompt ""}
              (json/read-str contents :key-fn keyword))))
     (doseq [extra [["--agent" "custom"] ["--agent=custom"]]]
       (is (= {:argv (into ["opencode" "run" "-m" "m"] extra) :stdin "Task"}
              (sut/step-command! {:plugin "opencode"}
                                 (assoc harness :extra-params extra)
                                 :reviewer agent "Task"))))))
+
+(deftest profiles-carry-the-agent-skills
+  (let [agent {:model "m" :skills [:acd :team/review]}
+        profile #(:agent-profile (sut/step-command! {:plugin %} harness :reviewer agent "Task"))]
+    (is (= (str "---\nmode: primary\ndescription: \"Switchfield agent :reviewer\""
+                "\nmodel: \"m\"\npermissions:"
+                "\n  - {action: skill, resource: \"*\", effect: deny}"
+                "\n  - {action: skill, resource: \"acd\", effect: allow}"
+                "\n  - {action: skill, resource: \"team/review\", effect: allow}\n---\n")
+           (:contents (profile "opencode"))))
+    (is (= ["skill://.kiro/skills/acd/SKILL.md" "skill://.kiro/skills/team/review/SKILL.md"]
+           (:resources (json/read-str (:contents (profile "kiro")) :key-fn keyword))))))
 
 (deftest native-agent-names-include-the-namespace
   (let [command #(sut/step-command! {:plugin "kiro"} harness % {:model "m"} "Task")]

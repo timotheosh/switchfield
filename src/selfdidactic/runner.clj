@@ -10,12 +10,13 @@
             [selfdidactic.harness :as harness]
             [selfdidactic.pipeline :as pipeline]
             [selfdidactic.plugins :as plugins]
+            [selfdidactic.plugins.flags :as flags]
             [selfdidactic.progress :as progress]
             [selfdidactic.state :as state])
   (:import [java.io File IOException]
            [java.net InetAddress]
-           [java.nio.file CopyOption FileAlreadyExistsException Files LinkOption
-            OpenOption StandardCopyOption StandardOpenOption]
+           [java.nio.file CopyOption FileAlreadyExistsException FileVisitOption Files LinkOption
+            OpenOption Path StandardCopyOption StandardOpenOption]
            [java.nio.file.attribute FileAttribute]
            [java.security MessageDigest]
            [java.time Instant ZoneOffset ZonedDateTime]
@@ -170,24 +171,60 @@
           (Files/deleteIfExists temp))))
     (str path)))
 
+(defn- skill-source
+  "The skill's folder: the last timetable directory holding its :path."
+  [dirs timetable id]
+  (when-let [path (get-in timetable [:skills id :path])]
+    (->> dirs (map #(io/file % path)) (filter #(.isDirectory ^File %)) last)))
+
+(defn- copy-tree! [^Path from ^Path to]
+  (with-open [paths (Files/walk from (make-array FileVisitOption 0))]
+    (doseq [^Path p (iterator-seq (.iterator paths))
+            :let [target (.resolve to (str (.relativize from p)))]]
+      (if (Files/isDirectory p (make-array LinkOption 0))
+        (Files/createDirectories target (make-array FileAttribute 0))
+        (Files/copy p target ^"[Ljava.nio.file.CopyOption;" (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))))))
+
+(defn copy-skills!
+  "Copy each skill's folder into the plugin's :skills-directory under work-dir,
+  where the tool discovers it, replacing files of the same name; returns the
+  folders written. Throws IOException naming a skill with no folder. A profile
+  without a :skills-directory takes none."
+  [work-dir dirs timetable {:keys [skills-directory]} skills]
+  (when skills-directory
+    (let [base (.toAbsolutePath (.toPath (apply io/file work-dir skills-directory)))]
+      (vec (for [id skills
+                 :let [src  (or (skill-source dirs timetable id)
+                                (throw (IOException. (str "Skill " id " has no folder under "
+                                                          (str/join ", " dirs)))))
+                       dest (.normalize (.resolve base ^String (flags/arg-str id)))]]
+             (do (when-not (and (.startsWith dest base) (not= dest base))
+                   (throw (IOException. (str "Skill " id " escapes " base))))
+                 (copy-tree! (.toPath ^File src) dest)
+                 (str dest)))))))
+
 (defn generate-agent-profiles!
   "Write the profile of every agent the pipeline uses into root, without
   running anything. Returns the written paths (empty when the plugin has no
   profiles). ctx: :config :timetable :pipeline-name :root, and optionally
   :overwrite? (fn [path] bool), asked only for files that already exist;
   default overwrites everything. Skipped files are left out of the result."
-  [{:keys [config timetable pipeline-name root overwrite?] :or {overwrite? (constantly true)}}]
+  [{:keys [config timetable pipeline-name root overwrite? timetable-dirs]
+    :or {overwrite? (constantly true)}}]
   (when-not (get-in timetable [:pipelines pipeline-name])
     (throw (ex-info (str "unknown pipeline: " (name pipeline-name)) {})))
-  (vec (for [id (distinct (keep :agent (get-in timetable [:pipelines pipeline-name :steps])))
-             :let [agent   (get-in timetable [:agents id])
-                   harness (get-in timetable [:harnesses (:harness agent)])
-                   profile (:agent-profile (plugins/step-command! config harness id agent "-"))]
-             :when profile
-             :let [{:keys [directory suffix id]} profile
-                   target (str (apply io/file root (conj (vec directory) (str id suffix))))]
-             :when (or (not (.exists (io/file target))) (overwrite? target))]
-         (write-agent-profile! root profile))))
+  (vec (apply concat
+              (for [id (distinct (keep :agent (get-in timetable [:pipelines pipeline-name :steps])))
+                    :let [agent   (get-in timetable [:agents id])
+                          harness (get-in timetable [:harnesses (:harness agent)])
+                          profile (:agent-profile (plugins/step-command! config harness id agent "-"))]
+                    :when profile
+                    :let [{:keys [directory suffix id]} profile
+                          target (str (apply io/file root (conj (vec directory) (str id suffix))))]
+                    :when (or (not (.exists (io/file target))) (overwrite? target))]
+                (cons (write-agent-profile! root profile)
+                      (copy-skills! root (or timetable-dirs [(str root "/.switchfield")])
+                                    timetable profile (:skills agent)))))))
 
 (defn- write-step-log!
   "Save a step's full captured output under the branch's logs/ directory,
@@ -216,6 +253,8 @@
                        (when-let [profile (:agent-profile command)]
                          (try
                            (write-agent-profile! work-dir profile)
+                           (copy-skills! work-dir (or (:timetable-dirs ctx) [(:dir ctx)])
+                                         timetable profile (:skills agent))
                            nil
                            (catch IOException e
                              (str "Cannot write agent profile: " (.getMessage e))))))}))

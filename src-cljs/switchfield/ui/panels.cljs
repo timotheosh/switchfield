@@ -264,26 +264,42 @@
         err #(swap! st assoc :loading? false :saving? false :error (str (or (:error (:body (ex-data %))) (ex-message %) %)))]
     (-> (api/get! (str "/api/file?path=" (name root) "/" (js/encodeURIComponent (name nm))))
         (.then #(swap! st merge {:loading? false :error (:error %)} (select-keys % [:path :text :exists?])
-                       {:draft (:text %)}))
+                       (if (= :skills root)
+                         (let [{:keys [description extra body]} (model/split-skill (:text %))]
+                           {:desc description :extra extra :draft body})
+                         {:draft (:text %)})))
         (.catch err))
     (fn [root nm off?]
-      (let [{:keys [loading? saving? text draft path exists? error]} @st
-            dirty? (not= text draft)]
+      (let [{:keys [loading? saving? text draft desc extra path exists? error]} @st
+            skill?  (= :skills root)
+            folder  (when path (model/skill-folder path))
+            full    (if skill?
+                      (model/join-skill {:name folder :description desc :extra extra :body draft})
+                      draft)
+            dirty?  (not= text full)]
         [:div
-         [:div.row [:label (str (if (= :skills root) "SKILL.md" "prompt text") " ") [:span.muted (when path (str path (when-not exists? " (new file)")))]]]
+         (when (and skill? (not loading?) path)
+           [:div
+            [:div.row [:label "name " [:input {:read-only true :disabled true :value folder}]]
+             (when-let [p (model/skill-name-problem folder)] [:span.problem (str " " p)])]
+            [:div.row [:label "description "
+                       [:input {:disabled off? :style {:width "100%"} :value (or desc "")
+                                :placeholder "what the skill does and when to use it (required)"
+                                :on-change #(swap! st assoc :desc (.. % -target -value))}]]]])
+         [:div.row [:label (str (if skill? "SKILL.md body" "prompt text") " ") [:span.muted (when path (str path (when-not exists? " (new file)")))]]]
          (if loading?
            [:div.muted "loading…"]
            [:div
             [:textarea {:disabled (or off? (nil? path)) :rows 14 :style {:width "100%"} :value (or draft "")
                         :on-change #(swap! st assoc :draft (.. % -target -value))}]
             [:div.row
-             [:button {:disabled (or off? saving? (not dirty?) (str/blank? draft))
+             [:button {:disabled (or off? saving? (not dirty?) (str/blank? draft) (and skill? (str/blank? desc)))
                        :on-click (fn []
                                    (swap! st assoc :saving? true :error nil)
-                                   (-> (state/post! "/api/file" {:kind root :name nm :text draft})
+                                   (-> (state/post! "/api/file" {:kind root :name nm :text full})
                                        (.then #(if (:error %)
                                                  (swap! st assoc :saving? false :error (str (:error %)))
-                                                 (swap! st merge {:saving? false :text draft :exists? true})))
+                                                 (swap! st merge {:saving? false :text full :exists? true})))
                                        (.catch err)))}
               "Save text"]
              (when dirty? [:span.muted " unsaved changes"])
@@ -342,9 +358,10 @@
         [item-editor view root nm off?])]]))
 
 (defn- new-prompt [root merged off? done]
-  (let [st (r/atom {:nm "" :text ""})]
+  (let [st (r/atom {:nm "" :text "" :desc ""})]
     (fn [root merged off? done]
-      (let [{:keys [nm text saving? error]} @st
+      (let [{:keys [nm text desc saving? error]} @st
+            skill? (= :skills root)
             s (str/trim nm) k (keyword s)
             ok? (model/valid-item-name? s)
             dup? (contains? (get merged root) k)
@@ -355,22 +372,30 @@
                          (.then (fn [r]
                                   (if (or (nil? r) (:error r))
                                     (fail "could not create it")
-                                    (-> (state/post! "/api/file" {:kind root :name k :text text})
+                                    (-> (state/post! "/api/file" {:kind root :name k
+                                                                  :text (if skill?
+                                                                          (model/join-skill {:name s :description desc :body text})
+                                                                          text)})
                                         (.then #(if (:error %)
                                                   (fail (:error %))
                                                   (do (swap! selected assoc root k)
-                                                      (reset! st {:nm "" :text ""})
+                                                      (reset! st {:nm "" :text "" :desc ""})
                                                       (when done (done k)))))
                                         (.catch #(fail (or (ex-message %) %)))))))))]
         [:div
          [:div.row
           [:input {:placeholder "name" :disabled off? :value nm :on-change #(swap! st assoc :nm (.. % -target -value))}]
           (when (and (not (str/blank? s)) (not ok?)) [:span.problem " letters, digits, _ and - only"])
-          (when (and ok? dup?) [:span.problem " already exists"])]
+          (when (and ok? dup?) [:span.problem " already exists"])
+          (when (and skill? ok?) (when-let [p (model/skill-name-problem s)] [:span.problem (str " " p)]))]
+         (when skill?
+           [:div.row
+            [:input {:placeholder "description: what the skill does and when to use it (required)" :disabled off?
+                     :style {:width "100%"} :value desc :on-change #(swap! st assoc :desc (.. % -target -value))}]])
          [:div.row
-          [:textarea {:rows 6 :style {:width "100%"} :placeholder (str (if (= :skills root) "SKILL.md text" "prompt text") " (required)") :disabled off? :value text
+          [:textarea {:rows 6 :style {:width "100%"} :placeholder (str (if skill? "SKILL.md body" "prompt text") " (required)") :disabled off? :value text
                       :on-change #(swap! st assoc :text (.. % -target -value))}]]
          [:div.row
-          [:button {:disabled (boolean (or off? saving? (not ok?) dup? (str/blank? text))) :on-click create}
+          [:button {:disabled (boolean (or off? saving? (not ok?) dup? (str/blank? text) (and skill? (str/blank? desc)))) :on-click create}
            "Create"]
           (when error [:span.problem (str " " error)])]]))))

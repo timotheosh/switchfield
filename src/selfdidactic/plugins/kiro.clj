@@ -1,6 +1,7 @@
 (ns selfdidactic.plugins.kiro
   "Turn a kiro-cli harness/agent/prompt into the kiro-cli command."
   (:require [clojure.data.json :as json]
+            [selfdidactic.plugins :as plugins]
             [selfdidactic.plugins.flags :as flags]))
 
 (def exit-reasons
@@ -19,22 +20,31 @@
 
   Always runs `kiro-cli chat --no-interactive`. The prompt goes on stdin, which
   avoids argv length limits and prompts that look like flags. kiro-cli has no
-  skills flag, so a harness without a :skill mapping rejects an agent that
-  supplies skills. The harness's :extra-params (tool trust, --agent) are passed
+  skills flag: an agent's :skills reach it through the generated agent
+  profile. The harness's :extra-params (tool trust, --agent) are passed
   through verbatim."
   [harness agent prompt]
   (when-not (and (string? prompt) (seq prompt))
     (throw (ex-info "Run requires a non-empty prompt" {:prompt prompt})))
   {:argv (vec (concat [(:command harness) "chat" "--no-interactive"]
                       (flags/flag-args (:model harness) (:model agent))
-                      (flags/flag-args (:skill harness) (:skills agent))
                       (:extra-params harness)))
    :stdin prompt})
 
-(defn agent-profile [agent-id {:keys [model description]}]
+(defn- skill-resources
+  "Calculate the profile's skill:// resources, one per agent skill."
+  [skills]
+  (mapv #(str "skill://.kiro/skills/" (flags/arg-str %) "/SKILL.md") skills))
+
+(defn agent-profile [agent-id {:keys [model description skills]}]
   {:directory [".kiro" "agents"]
+   :skills-directory [".kiro" "skills"]
    :suffix ".json"
    :contents (json/write-str
-              {:model model
-               :description (or description (str "Switchfield agent " agent-id))
-               :prompt ""})})
+              ;; kiro-cli ignores a profile without a name matching its file.
+              (cond-> {:name (plugins/profile-name agent-id)
+                       :model model
+                       :description (or description (str "Switchfield agent " agent-id))
+                       :prompt ""}
+                (seq skills) (assoc :resources (skill-resources skills)))
+              :escape-slash false)})

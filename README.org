@@ -164,7 +164,8 @@ pipeline with its prompt files) split it by root key, but a single
 =.switchfield/= (shared by every branch); prompt and skill paths are relative to
 the directory they are found in. The
 harness plugins are documented in [[file:doc/plugins/opencode.org][opencode]],
-[[file:doc/plugins/hermes.org][hermes]] and [[file:doc/plugins/kiro.org][kiro]].
+[[file:doc/plugins/hermes.org][hermes]] and [[file:doc/plugins/kiro.org][kiro]];
+to add another, see [[file:doc/plugins/writing-a-plugin.org][Writing a plugin]].
 
 Load a directory with =selfdidactic.timetable/load-dir=: it reads every
 =*.edn= file in sorted name order, merges them, and validates the result.

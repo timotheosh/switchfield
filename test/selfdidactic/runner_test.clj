@@ -458,12 +458,14 @@
       (is (= :success (:status r)))
       (is (= [] (:violations (first (attempts r))))))))
 
-(defn- run-native! [env plugin prompt]
+(defn- run-native! [env plugin prompt & {:keys [skills defined]}]
   (run-it! env {} [step-impl]
            {:config {:plugin plugin}
             :timetable {:harnesses {:fake {:command plugin :model {:parameter "-m"}}}
                         :agents {:impl (script-agent "m" :description prompt
+                                                     :skills skills
                                                      :max-violation-retries 0)}
+                        :skills defined
                         :prompts {:p {:path "p.md"}}
                         :pipelines {:dev {:steps [step-impl]}}}}))
 
@@ -502,6 +504,30 @@
         (is (= "manual profile" (slurp other)))
         (is (= #{(.getName other) (.getName profile)}
                (set (.list (.getParentFile profile)))))))))
+
+(deftest copies-skills-where-the-tool-finds-them
+  (doseq [[plugin directory] [["opencode" ".opencode"] ["kiro" ".kiro"]]]
+    (let [{:keys [root] :as env} (setup!)
+          skill (io/file root directory "skills/acd")
+          defined {:acd {:path "skills/acd"}}]
+      (gt/put! root ".switchfield/main/skills/acd/SKILL.md" "first")
+      (gt/put! root ".switchfield/main/skills/acd/refs/more.md" "nested")
+      ;; Never launch the real tool: the fake harness is named after the plugin.
+      (with-redefs [harness/start (fn [& _] {:process :ok :exit-code 0 :out "" :err ""})]
+        (testing "the skill folder follows the profile into the work dir"
+          (let [r (run-native! env plugin "I" :skills [:acd] :defined defined)]
+            (is (= :success (:status r)))
+            (is (= [] (:changed (first (attempts r)))))
+            (is (= "first" (slurp (io/file skill "SKILL.md"))))
+            (is (= "nested" (slurp (io/file skill "refs/more.md"))))))
+        (testing "a later run refreshes it"
+          (gt/put! root ".switchfield/main/skills/acd/SKILL.md" "second")
+          (run-native! env plugin "I" :skills [:acd] :defined defined)
+          (is (= "second" (slurp (io/file skill "SKILL.md")))))
+        (testing "a skill with no folder fails the step loudly"
+          (let [r (run-native! env plugin "I" :skills [:missing] :defined {:missing {:path "skills/missing"}})]
+            (is (= :step-failed (:status r)))
+            (is (str/includes? (:err (first (attempts r))) "Skill :missing has no folder"))))))))
 
 (deftest rejects-symlinked-native-profile-paths
   (doseq [relative [".kiro" ".kiro/agents/switchfield-impl.json"]]

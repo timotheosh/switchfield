@@ -105,6 +105,15 @@
   (is (= 1 (count (sut/overlapping-writes {:a {:writes ["src/"]} :b {:writes ["src/"]}}))))
   (is (empty? (sut/overlapping-writes {:a {:writes ["src/"]} :b {:writes ["test/"]}}))))
 
+(deftest step-command-names-the-unmappable-value
+  (let [c (-> ctx
+              (assoc-in [:config :plugin] "hermes")
+              (assoc-in [:timetable :agents :tw] {:harness :oc :prompt :p :skills [:acd]}))
+        {:keys [problem]} (sut/step-command c 0 {:agent :tw} {})]
+    (is (= {:problem :command :step 0} (select-keys problem [:problem :step])))
+    (is (= ":tw on harness :oc: Harness has no mapping for a supplied value: [:acd]"
+           (:message problem)))))
+
 (deftest pipeline-problems-test
   (testing "a sound pipeline has no problems"
     (is (empty? (sut/pipeline-problems ctx))))
@@ -147,7 +156,7 @@
                    :unreadable-prompt)))
   (testing "a skills/plugin mismatch is data, not an exception"
     (let [c (-> ctx
-                (assoc :config {:plugin "opencode"})
+                (assoc :config {:plugin "hermes"})
                 (assoc-in [:timetable :agents :tw]
                           {:harness :oc :prompt :p :model "m" :writes ["test/"] :skills [:acd]})
                 (assoc-in [:timetable :agents :impl]

@@ -257,3 +257,24 @@
     (is (false? (m/draft-autosave-name? "a/b" pipes drafts nil)))
     (is (true? (m/draft-autosave-name? "demo" pipes drafts :demo)) "keeps writing once written, if a pipeline appears later")
     (is (false? (m/draft-autosave-name? "a/b" pipes drafts (keyword "a/b"))))))
+
+(deftest skill-document-test
+  (testing "joining writes the frontmatter tools require, then the body"
+    (is (= "---\nname: acd\ndescription: 'Pull calculations out of actions'\n---\n\n# Body\n"
+           (m/join-skill {:name "acd" :description "Pull calculations out of actions" :body "# Body\n"}))))
+  (testing "split reads back what join wrote, keeping other frontmatter lines"
+    (let [skill {:description "It's a \"test\": ok" :extra "license: MIT" :body "# Body\n\ntext"}
+          text  (m/join-skill (assoc skill :name "x"))]
+      (is (= skill (m/split-skill text)))))
+  (testing "a file without frontmatter is all body"
+    (is (= {:description "" :extra nil :body "# Just text\n"}
+           (m/split-skill "# Just text\n"))))
+  (testing "an unloaded skill joins without throwing"
+    (is (string? (m/join-skill {:name nil :description nil :body nil}))))
+  (testing "a description is one line"
+    (is (= "a b" (:description (m/split-skill (m/join-skill {:name "x" :description "a\n  b" :body ""}))))))
+  (testing "portable names suit opencode and Kiro"
+    (is (nil? (m/skill-name-problem "behavior-first-tdd")))
+    (is (some? (m/skill-name-problem "ACD-skill")))
+    (is (some? (m/skill-name-problem "a_b")))
+    (is (= "acd" (m/skill-folder "skills/acd/SKILL.md")))))
