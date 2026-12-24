@@ -120,10 +120,11 @@
 
 (defn- run-ops
   "Fold ops over the fragments: {:frags :files} or {:error}. Ops on a built-in
-  harness are refused."
+  harness are refused, except on its :path, which points it at an installed tool."
   [root branch ops]
   (if-let [op (first (filter #(and (= :harnesses (first (:path %)))
-                                   (timetable/builtin-harnesses (second (:path %))))
+                                   (timetable/builtin-harnesses (second (:path %)))
+                                   (not= [:path] (drop 2 (:path %))))
                              ops))]
     {:error (str "built-in harness " (name (second (:path op))) " is read-only")}
     (reduce (fn [{:keys [frags files]} op]

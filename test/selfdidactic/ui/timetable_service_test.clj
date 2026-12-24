@@ -259,6 +259,16 @@
     (is (re-find #"read-only" (:error (svc/create-override! root "main" [:harnesses :kiro]))))
     (is (nil? (:error (svc/apply-ops! root "main" [{:op :assoc-in :path [:harnesses :mine] :value {:command "m"}}]))))))
 
+(deftest builtin-harness-path-is-editable-and-leaves-the-rest
+  (let [root (project)
+        harness #(get-in (svc/view root "main") [:merged :harnesses :opencode])
+        base (harness)
+        r (svc/apply-ops! root "main" [{:op :assoc-in :path [:harnesses :opencode :path] :value "~/.opencode/bin/opencode"}])]
+    (is (nil? (:error r)))
+    (is (= (assoc base :path "~/.opencode/bin/opencode") (harness)))
+    (is (nil? (:error (svc/apply-ops! root "main" [{:op :dissoc-in :path [:harnesses :opencode :path]}]))))
+    (is (= base (harness)))))
+
 (deftest used-items-cannot-be-deleted
   (let [root (project)
         del  #(svc/apply-ops! root "main" [{:op :dissoc-in :path %}])]

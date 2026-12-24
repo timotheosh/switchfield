@@ -255,7 +255,10 @@ agent with the violations in its prompt, up to =:max-violation-retries=
 of its harness's =:command= (a leading =~/= is your home directory). Use it
 when the tool is not on the PATH of the process that starts the run, for
 example =:path "~/.opencode/bin/opencode"=; the harness, built-in or not, stays
-as defined.
+as defined. A harness takes the same optional =:path= and applies it to every
+agent on it, so set it once on =:opencode= (the UI lets you edit just that field
+of a built-in harness; the override is saved in your own timetable file) rather
+than on each agent. An agent's own =:path= wins over its harness's.
 
 A step may instead be ={:command {:args ["mvn" "test"] :artifact "target/x.jar"}}=
 (optional =:timeout-ms= on the step): the runner runs the argv in the working

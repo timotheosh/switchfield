@@ -380,3 +380,9 @@
 (deftest step-command-runs-the-agents-path
   (let [c (assoc-in ctx [:timetable :agents :tw] {:harness :oc :prompt :p :model "m" :path "/opt/oc/opencode"})]
     (is (= "/opt/oc/opencode" (first (get-in (sut/step-command c 0 {:agent :tw} {}) [:command :argv]))))))
+
+(deftest harness-path-runs-instead-of-its-command
+  (let [harness {:command "opencode" :path "/opt/oc/opencode"}]
+    (is (= "/opt/oc/opencode" (:command (sut/agent-harness {} harness))))
+    (is (= "/own/opencode" (:command (sut/agent-harness {:path "/own/opencode"} harness)))
+        "the agent's own path wins")))
