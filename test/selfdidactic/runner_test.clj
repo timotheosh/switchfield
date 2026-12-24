@@ -247,7 +247,13 @@
     (let [env (setup!)
           r   (run-it! env {:impl (script-agent "true" :harness :ghost)} [step-impl])]
       (is (= :step-failed (:status r)))
-      (is (= [:harness-error] (map :process (attempts r)))))))
+      (is (= [:harness-error] (map :process (attempts r))))))
+  (testing "an agent that must change files but cannot be started fails with the launch error, not :no-work"
+    (let [env (setup!)
+          r   (run-it! env {:impl (script-agent "true" :harness :ghost :must-change true)} [step-impl])]
+      (is (= :step-failed (:status r)))
+      (is (= [:harness-error] (map :process (attempts r))))
+      (is (empty? (mapcat :violations (attempts r)))))))
 
 (defn- header [result] (first (entries result)))
 

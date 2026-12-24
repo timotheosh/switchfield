@@ -11,6 +11,7 @@
   {:agents    [{:path [:harness] :kind :harness :req true}
                {:path [:model] :kind :text :req true}
                {:path [:description] :kind :text}
+               {:path [:path] :kind :text}
                {:path [:prompt] :kind :prompt :req true}
                {:path [:skills] :kind :skills}
                {:path [:writes] :kind :lines}

@@ -368,3 +368,15 @@
   (is (empty? (sut/resume-problems {:saved-run {:worktree? true} :worktree? false :restart? true})))
   (is (empty? (sut/resume-problems {:worktree? false})))
   (is (= [:run-mode-mismatch] (map :problem (sut/resume-problems {:saved-run {:worktree? true} :worktree? false})))))
+
+(deftest agent-path-replaces-only-the-command
+  (let [harness {:command "opencode" :model {:parameter "-m"}}]
+    (is (= harness (sut/agent-harness {} harness)))
+    (is (= {:command "/opt/oc/bin/opencode" :model {:parameter "-m"}}
+           (sut/agent-harness {:path "/opt/oc/bin/opencode"} harness)))
+    (is (= (str (System/getProperty "user.home") "/.opencode/bin/opencode")
+           (:command (sut/agent-harness {:path "~/.opencode/bin/opencode"} harness))))))
+
+(deftest step-command-runs-the-agents-path
+  (let [c (assoc-in ctx [:timetable :agents :tw] {:harness :oc :prompt :p :model "m" :path "/opt/oc/opencode"})]
+    (is (= "/opt/oc/opencode" (first (get-in (sut/step-command c 0 {:agent :tw} {}) [:command :argv]))))))

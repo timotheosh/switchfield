@@ -251,7 +251,11 @@ working tree by content; a change outside the agent's =:writes=, or any
 change to HEAD, refs or the index, rolls back the whole step and re-runs the
 agent with the violations in its prompt, up to =:max-violation-retries=
 (default 2). Optional agent keys: =:must-change=, =:timeout-ms=,
-=:expects :findings=.
+=:expects :findings=, and =:path=: the program to run for this agent instead
+of its harness's =:command= (a leading =~/= is your home directory). Use it
+when the tool is not on the PATH of the process that starts the run, for
+example =:path "~/.opencode/bin/opencode"=; the harness, built-in or not, stays
+as defined.
 
 A step may instead be ={:command {:args ["mvn" "test"] :artifact "target/x.jar"}}=
 (optional =:timeout-ms= on the step): the runner runs the argv in the working
