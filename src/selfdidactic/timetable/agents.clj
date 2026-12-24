@@ -1,9 +1,11 @@
 (ns selfdidactic.timetable.agents
-  (:require [clojure.spec.alpha :as s]))
+  (:require [clojure.spec.alpha :as s]
+            [clojure.string :as str]))
 
 (s/def ::harness keyword?)
 (s/def ::model string?)
 (s/def ::description string?)
+(s/def ::path (s/and string? (complement str/blank?)))
 (s/def ::prompt keyword?)
 (s/def ::skills (s/coll-of keyword? :kind vector?))
 
@@ -16,7 +18,7 @@
 (s/def ::max-violation-retries nat-int?)
 
 (s/def ::agent (s/keys :req-un [::harness ::model ::prompt]
-                       :opt-un [::description ::skills ::writes ::must-change ::expects
+                       :opt-un [::description ::path ::skills ::writes ::must-change ::expects
                                 ::timeout-ms ::max-violation-retries]))
 
 (s/def ::agents (s/map-of keyword? ::agent :min-count 1))

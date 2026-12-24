@@ -319,7 +319,11 @@
                            :missing-artifact (when (and artifact (= :ok (:process run))
                                                         (not (.exists (io/file work-dir artifact))))
                                                artifact)
-                           :violations (into (pipeline/step-violations agent before after changed parsed)
+                           ;; An agent that never started did no work: judging it would
+                           ;; report :no-work and hide the launch error.
+                           :violations (into (if (= :harness-error (:process run))
+                                               []
+                                               (pipeline/step-violations agent before after changed parsed))
                                              watcher)}))
                       plans runs)
         retryable? (boolean (some (fn [{:keys [violations]}]
