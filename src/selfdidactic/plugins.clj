@@ -37,7 +37,9 @@
          (some-> (symbol (plugin-ns config) "exit-reasons") requiring-resolve deref)
          (:exit-codes harness)))
 
-(defn- profile-name [agent-id]
+(defn profile-name
+  "Calculate the native profile name (and file stem) for a timetable agent."
+  [agent-id]
   (str "switchfield-"
        (str/replace (subs (str agent-id) 1) #"[^a-z0-9-]"
                     #(format "_%x_" (.codePointAt ^String % 0)))))

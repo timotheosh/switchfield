@@ -38,9 +38,9 @@ plugin = "kiro"
 | =:extra-params= | Extra arguments, passed through as-is after the model flag.                   |
 | =:exit-codes=   | Optional ={code reason}= entries that extend the defaults below.              |
 
-There is no =:skill= mapping: kiro-cli has no skills flag, so an agent that
-lists =:skills= is reported as a problem before anything runs. To give Kiro
-skills, attach =skill://= resources to a Kiro agent (see below).
+There is no =:skill= mapping: kiro-cli has no skills flag. An agent's
+=:skills= go into its generated profile as =skill://= resources instead (see
+Agent below).
 
 ** Agent
 :PROPERTIES:
@@ -64,7 +64,14 @@ checkout with =--no-worktree=. It refreshes the file before each launch,
 selects it with =--agent=, and leaves it available afterward. In the checkout,
 the retained file follows the usual Git dirty-checkout rules. The profile uses the
 agent's =:model= and optional =:description=. The agent's =:prompt= is not
-in the profile: it goes on stdin with the specification, whatever the harness. An explicit =--agent= in
+in the profile: it goes on stdin with the specification, whatever the harness.
+Each of the agent's =:skills= becomes a
+=skill://.kiro/skills/<id>/SKILL.md= resource, and Switchfield copies each
+skill's folder (the timetable's skill =:path=, in the branch directory or
+=.switchfield/=) to =.kiro/skills/<id>/=, replacing files of the same name. A
+skill with no folder fails the step before the agent starts. Kiro requires the
+=SKILL.md= frontmatter =name= (matching the folder; lowercase letters, digits
+and hyphens) and =description=. An explicit =--agent= in
 =:extra-params= selects an existing profile instead.
 
 To write the profile files ahead of a run, or to check them in, use

@@ -35,9 +35,9 @@
                               {:model "m"}
                               "p"))))
 
-  (testing "skills are rejected: opencode has no skills flag"
-    (is (thrown? clojure.lang.ExceptionInfo
-                 (sut/build-command harness {:model "m" :skills [:acd]} "p"))))
+  (testing "skills add no flag: they travel in the agent profile"
+    (is (= ["opencode" "run" "-m" "m"]
+           (:argv (sut/build-command harness {:model "m" :skills [:acd]} "p")))))
 
   (testing "a nil prompt throws"
     (is (thrown? clojure.lang.ExceptionInfo

@@ -1,6 +1,7 @@
 (ns selfdidactic.plugins.opencode
   "Turn an opencode harness/agent/prompt into the opencode command."
   (:require [clojure.data.json :as json]
+            [clojure.string :as str]
             [selfdidactic.plugins.flags :as flags]))
 
 (def exit-reasons
@@ -18,21 +19,33 @@
 
   Always runs via `opencode run`, which is non-interactive. The prompt goes on
   stdin: opencode reads its message from there, which avoids argv length
-  limits and prompts that look like flags. opencode has no skills flag, so a
-  harness without a :skill mapping rejects an agent that supplies skills. The
+  limits and prompts that look like flags. opencode has no skills flag: an
+  agent's :skills reach it through the generated agent profile. The
   harness's :extra-params are passed through verbatim."
   [harness agent prompt]
   (when-not (and (string? prompt) (seq prompt))
     (throw (ex-info "Run requires a non-empty prompt" {:prompt prompt})))
   {:argv (vec (concat [(:command harness) "run"]
                       (flags/flag-args (:model harness) (:model agent))
-                      (flags/flag-args (:skill harness) (:skills agent))
                       (:extra-params harness)))
    :stdin prompt})
 
-(defn agent-profile [agent-id {:keys [model description]}]
+(defn- skill-permissions
+  "Calculate the profile's permission rules: only the agent's skills are
+  allowed. An agent without :skills keeps opencode's defaults."
+  [skills]
+  (when (seq skills)
+    (str "permissions:\n"
+         "  - {action: skill, resource: \"*\", effect: deny}\n"
+         (str/join (for [id skills]
+                     (str "  - {action: skill, resource: "
+                          (json/write-str (flags/arg-str id) :escape-slash false) ", effect: allow}\n"))))))
+
+(defn agent-profile [agent-id {:keys [model description skills]}]
   {:directory [".opencode" "agents"]
+   :skills-directory [".opencode" "skills"]
    :suffix ".md"
    :contents (str "---\nmode: primary\ndescription: "
-                  (json/write-str (or description (str "Switchfield agent " agent-id)))
-                  "\nmodel: " (json/write-str model) "\n---\n")})
+                  (json/write-str (or description (str "Switchfield agent " agent-id)) :escape-slash false)
+                  "\nmodel: " (json/write-str model :escape-slash false) "\n"
+                  (skill-permissions skills) "---\n")})

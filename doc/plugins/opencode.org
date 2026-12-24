@@ -38,8 +38,8 @@ plugin = "opencode"
 | =:extra-params= | Extra arguments, passed through as-is before the prompt.            |
 | =:exit-codes=   | Optional ={code reason}= entries that extend the defaults below.    |
 
-There is no =:skill= mapping: opencode has no skills flag, so an agent that
-lists =:skills= is reported as a problem before anything runs.
+There is no =:skill= mapping: opencode has no skills flag. An agent's
+=:skills= go into its generated profile instead (see Agent below).
 
 ** Agent
 :PROPERTIES:
@@ -63,7 +63,14 @@ checkout with =--no-worktree=. It refreshes the file before each launch,
 selects it with =--agent=, and leaves it available afterward. In the checkout,
 the retained file follows the usual Git dirty-checkout rules. The profile uses the
 agent's =:model= and optional =:description=. The agent's =:prompt= is not
-in the profile: it goes on stdin with the specification, whatever the harness. An explicit =--agent= in
+in the profile: it goes on stdin with the specification, whatever the harness.
+When the agent lists =:skills=, the profile restricts it to those skills: a
+=permissions= rule denies every =skill=, then one rule allows each listed id.
+Switchfield also copies each skill's folder (the timetable's skill =:path=, in
+the branch directory or =.switchfield/=) to =.opencode/skills/<id>/= beside the
+profile, replacing files of the same name, so opencode discovers it. A skill
+with no folder fails the step before the agent starts. opencode advertises a
+skill only if its =SKILL.md= has a =description= in its frontmatter. An explicit =--agent= in
 =:extra-params= selects an existing profile instead.
 
 To write the profile files ahead of a run, or to check them in, use

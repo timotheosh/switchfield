@@ -367,7 +367,7 @@
           dirs (pipeline/timetable-dirs root (git/branch root))
           paths (runner/generate-agent-profiles!
                  {:config config :pipeline-name pipeline-name
-                  :timetable (timetable/load-dirs dirs) :root root
+                  :timetable (timetable/load-dirs dirs) :timetable-dirs dirs :root root
                   :overwrite? (case existing
                                 "skip" (constantly false)
                                 "ask" ask-overwrite?

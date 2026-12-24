@@ -1,0 +1,154 @@
+* Writing a plugin
+:PROPERTIES:
+:CUSTOM_ID: writing-a-plugin
+:END:
+
+A plugin teaches Switchfield to run one agent tool (opencode, kiro-cli, hermes,
+...). It is a single Clojure namespace that turns data (a harness, an agent, a
+prompt) into a command line. It runs nothing itself: the runner launches the
+process, snapshots the worktree, checks =:writes= and records the outcome.
+
+Read an existing plugin first: [[file:opencode.org][opencode]] and
+[[file:kiro.org][kiro]] use native agent profiles; [[file:hermes.org][hermes]]
+passes everything on the command line.
+
+** The pieces
+:PROPERTIES:
+:CUSTOM_ID: the-pieces
+:END:
+
+| What                         | Where                                                 | Required |
+|------------------------------+-------------------------------------------------------+----------|
+| The plugin namespace         | =src/selfdidactic/plugins/<name>.clj=                 | yes      |
+| A built-in harness           | =builtin= in =src/selfdidactic/timetable.clj=         | yes      |
+| A doc page                   | =doc/plugins/<name>.org=, linked from the README      | yes      |
+| Tests                        | =test/selfdidactic/plugins/<name>_test.clj=           | yes      |
+
+=plugin = "<name>"= in =switchfield.toml= selects the namespace
+=selfdidactic.plugins.<name>= (a hyphen in the name is an underscore in the
+file name). Nothing else registers a plugin.
+
+** The namespace
+:PROPERTIES:
+:CUSTOM_ID: the-namespace
+:END:
+
+*** =build-command= (required)
+=(build-command harness agent prompt)= calculates the command and returns
+={:argv [...] :stdin text-or-nil}=.
+
+- =:argv= is a vector of strings starting with the harness's =:command=.
+- The prompt must reach the tool: on =:stdin= (preferred: no argument-length
+  limit, and nothing for the tool to mistake for a flag) or inside =:argv=.
+- A prompt starting with =-= must never be a bare =:argv= element. If it has
+  to travel in =:argv=, join it to its flag (hermes: =--oneshot=<prompt>=).
+- A nil or empty prompt throws =ex-info=.
+- Fixed facts about the tool (the subcommand, =--no-interactive=) belong in the
+  plugin. Per-installation choices (the model flag, extra arguments) belong in
+  the harness data: use =selfdidactic.plugins.flags/flag-args= with the
+  harness's parameter mapping, and splice in the harness's =:extra-params=.
+- Never read the environment, the clock or the file system. =build-command= is
+  a calculation.
+
+*** =exit-reasons= (optional)
+A map of exit code to a reason keyword: ={1 :error 130 :interrupted}=. It
+names a crash in the run record. A harness's own =:exit-codes= extend and
+override it. Probe the real binary for the codes; do not guess.
+
+*** =agent-profile= (optional)
+For tools that read agents from files. =(agent-profile agent-id agent)=
+calculates:
+
+#+begin_src clojure
+{:directory        [".mytool" "agents"]   ; under the work dir
+ :skills-directory [".mytool" "skills"]   ; where the tool discovers skills
+ :suffix           ".md"
+ :contents         "..."}                 ; the file's text
+#+end_src
+
+Switchfield adds the =:id= (=switchfield-<agent>=), appends =--agent <id>=
+to the command, writes the file before each launch, and then copies each of
+the agent's skill folders into =:skills-directory=. The file name and the
+agent's name inside the file must agree if the tool requires it (Kiro does).
+The prompt does not belong in the profile: it travels on stdin.
+
+** Skills
+:PROPERTIES:
+:CUSTOM_ID: skills
+:END:
+
+An agent's =:skills= must reach the tool or be rejected loudly; a plugin must
+never drop them. Three ways exist:
+
+- A flag: map =:skill= in the harness and splice =flag-args= into the command
+  (hermes). Without the mapping an agent with skills is a configuration problem
+  reported before anything runs.
+- A profile, with the skills restricted by the profile's own permission rules
+  (opencode: =permissions= deny =*=, then allow each id).
+- A profile that lists the skills (Kiro: =skill://.kiro/skills/<id>/SKILL.md=
+  resources).
+
+For the profile ways, give =:skills-directory= and Switchfield copies the
+skill folders there.
+
+** The built-in harness
+:PROPERTIES:
+:CUSTOM_ID: the-built-in-harness
+:END:
+
+Add one entry to =builtin= in =timetable.clj=, keyed by the plugin name:
+
+#+begin_src clojure
+:mytool {:command "mytool" :model {:parameter "--model"}}
+#+end_src
+
+It is read-only in the UI and the base every timetable merges onto. Keep it
+to what is true for everyone; extra behaviour (approval flags) goes in
+=:extra-params=, with the reason in a comment.
+
+** Probe the real tool
+:PROPERTIES:
+:CUSTOM_ID: probe-the-real-tool
+:END:
+
+Before relying on a flag, run the real binary with it. Check at least:
+
+- A successful run, a bad model and a missing credential: the exit codes.
+- A long prompt on stdin, and a prompt that starts with =-=.
+- Whether it runs unattended: an approval prompt that nobody answers must not
+  hang the run (and what it does when a tool call is denied).
+- Where it looks for agent profiles and skills, and the exact name rules. Run it
+  with a generated profile and ask it what skills it sees.
+- That it behaves in a git worktree and with =GIT_DIR= pointing nowhere, as the
+  runner runs it.
+
+Record what you verified, and what you did not, at the top of the doc page.
+
+** Tests
+:PROPERTIES:
+:CUSTOM_ID: tests
+:END:
+
+=test/selfdidactic/plugins/contract_test.clj= finds every plugin file and
+checks the contract above: a sound command, a profile that is well formed,
+prompts that start with =-=, empty prompts, skills delivered or rejected,
+well-formed exit reasons, and a built-in harness. A new plugin needs no
+registration there; if it breaks the contract the test names what is wrong.
+
+Add your own =<name>_test.clj= for the tool-specific argv (table-driven, as in
+=hermes_test.clj=). Tests must never launch the real tool: the runner tests
+stub =harness/start=, because a fake harness named after the plugin would run
+the real binary.
+
+** Checklist
+:PROPERTIES:
+:CUSTOM_ID: checklist
+:END:
+
+- [ ] =src/selfdidactic/plugins/<name>.clj= with =build-command=.
+- [ ] =exit-reasons= probed from the real binary.
+- [ ] =agent-profile= (and =:skills-directory=) if the tool reads agent files.
+- [ ] Skills delivered or rejected.
+- [ ] =builtin= harness in =timetable.clj=.
+- [ ] =doc/plugins/<name>.org=, linked from the README's plugin list.
+- [ ] =<name>_test.clj=; =contract_test.clj= passes untouched.

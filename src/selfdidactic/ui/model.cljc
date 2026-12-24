@@ -143,6 +143,47 @@
   [s]
   (boolean (and (string? s) (re-matches #"[A-Za-z0-9_-]+" s))))
 
+(defn skill-folder
+  "Calculate a skill's folder name (its tool-facing name) from its SKILL.md path."
+  [path]
+  (-> path (clojure.string/split #"/") butlast last))
+
+(defn skill-name-problem
+  "A message when a skill name will not load in opencode or Kiro, else nil."
+  [s]
+  (when-not (re-matches #"[a-z0-9]+(-[a-z0-9]+)*" (or s ""))
+    "Kiro needs lowercase letters, digits and single hyphens (name and folder)"))
+
+(defn- yaml-quote [s]
+  (str "'" (clojure.string/replace (clojure.string/trim (clojure.string/replace (or s "") #"\s+" " ")) "'" "''") "'"))
+
+(defn- yaml-unquote [s]
+  (let [s (clojure.string/trim s)]
+    (if (re-matches #"'.*'" s)
+      (clojure.string/replace (subs s 1 (dec (count s))) "''" "'")
+      s)))
+
+(defn split-skill
+  "Calculate {:description :extra :body} from SKILL.md text. The leading ---
+  block is the frontmatter: its one-line description is parsed, the name is
+  dropped (it follows the folder), and any other lines are kept as :extra."
+  [text]
+  (if-let [[_ front body] (re-matches #"(?s)---\r?\n(.*?)\r?\n---\r?\n(?:\r?\n)?(.*)" (or text ""))]
+    (let [lines (clojure.string/split-lines front)
+          field (fn [k] (some #(second (re-matches (re-pattern (str k ":\\s*(.*)")) %)) lines))
+          extra (remove #(re-matches #"(name|description):.*" %) lines)]
+      {:description (yaml-unquote (or (field "description") ""))
+       :extra (when (seq extra) (clojure.string/join "\n" extra))
+       :body body})
+    {:description "" :extra nil :body (or text "")}))
+
+(defn join-skill
+  "Calculate SKILL.md text from {:name :description :extra :body}."
+  [{:keys [name description extra body]}]
+  (str "---\nname: " name "\ndescription: " (yaml-quote description) "\n"
+       (when extra (str extra "\n"))
+       "---\n\n" body))
+
 (defn restart-confirm-text
   "Confirmation text for Restart. rv is the run-view (:worktree? :worktree-path);
   root the project root, used as the work dir of an in-place run."

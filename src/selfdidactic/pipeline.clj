@@ -248,7 +248,8 @@
                  config harness (:agent step) agent
                  (compose-prompt {:prompt-text text :spec spec :context context}))}
       (catch clojure.lang.ExceptionInfo e
-        {:problem {:problem :command :step i :message (.getMessage e)}}))))
+        {:problem {:problem :command :step i :message (str (:agent step) " on harness "
+                                                           (:harness agent) ": " (.getMessage e))}}))))
 
 ;; -- Verdicts and redirects ---------------------------------------------
 
