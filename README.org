@@ -439,9 +439,11 @@ reports =:saved-state-lost= and needs =--restart=.
 
 #+begin_warning
 =--restart= is destructive. It discards the unfinished run's progress and
-resets its working tree to the state the run started from: every uncommitted
-and untracked change there is deleted, including the work of stages that had
-already completed, and every stage (and agent) runs again. Commit or copy
+resets its working tree to the state the run started from: the run's branch
+goes back to the commit it started from, so the stage commits are dropped (they
+stay in the reflog for a while), every uncommitted and untracked change there is
+deleted, including the work of stages that had already completed, and every
+stage (and agent) runs again. Commit or copy
 anything you want to keep first; with =--no-worktree= that working tree is
 your project root. Execution history in Datalevin and the run records are kept
 (the old run is marked superseded); the main checkout is not touched in
@@ -459,9 +461,16 @@ your checkout:
   rollback above happens there. The timetable, lock and run record stay in
   the main checkout's =.switchfield/= (run state in =.switchfield/<branch>/=) and
   are read and written by the orchestrator only.
-- Nothing is committed or removed. The run prints =worktree: <path>= (on
-  failure, with the failure message); review, commit and merge from there, and
-  clean up with =git worktree remove <path>=.
+- After each stage that changed files, the runner commits those changes on the
+  run's branch, unsigned (=--no-gpg-sign --no-verify=), so a later stage can
+  never lose them; agents still may not commit. Nothing is removed. When the
+  run succeeds it prints =worktree: <path>= and a =squash:= line, a command that
+  combines the stage commits into one signed commit
+  (=git -C <path> reset --soft <base> && git -C <path> commit -S …=); the UI
+  shows the same command with a Copy button. Run it when you can answer the
+  signing prompt, then merge from there and clean up with
+  =git worktree remove <path>=. (On failure the message names the worktree
+  instead.)
 - An unfinished run's worktree is re-used when the run is resumed or
   restarted (see [[#resuming-and-restarting-a-run][Resuming and restarting a run]]); it keeps the =HEAD= of
   the original run, so it does not pick up newer commits.

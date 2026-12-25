@@ -300,6 +300,18 @@
       (is (empty? (mapcat :violations (:steps v))))
       (is (empty? (:redirect-trail v))))))
 
+(deftest squash-command-combines-the-stage-commits
+  (is (= "git -C '/r/wt' reset --soft abc123 && git -C '/r/wt' commit -S -m 'switchfield: r1'"
+         (m/squash-command {:path "/r/wt" :base "abc123" :run-id "r1"})))
+  (is (= "git -C '/it'\\''s' reset --soft abc && git -C '/it'\\''s' commit -S -m 'switchfield: r'"
+         (m/squash-command {:path "/it's" :base "abc" :run-id "r"})))
+  (is (nil? (m/squash-command {:path "/r/wt" :run-id "r1"})) "a run that did not record its base")
+  (let [wt {:path "/r/wt" :base "abc" :run-id "r1"}]
+    (let [h (assoc header :worktree wt)]
+      (is (= (m/squash-command wt)
+             (:squash-command (m/run-view [h {:entry :terminal :status :success}] steps))))
+      (is (nil? (:squash-command (m/run-view [h {:entry :terminal :status :violations}] steps)))))))
+
 (deftest violations-explain-themselves
   (is (= "A file outside the paths this agent may write (:writes) was changed. (path: deps.edn)"
          (m/violation-text {:violation :out-of-jurisdiction :path "deps.edn"})))

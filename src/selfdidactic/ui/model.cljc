@@ -4,6 +4,16 @@
 
 (declare steps->layout)
 
+(defn squash-command
+  "Calculate the shell command that turns a worktree run's stage commits into
+  one signed commit, or nil when the run did not record where it started.
+  wt: {:path :base :run-id}."
+  [{:keys [path base run-id]}]
+  (when (and path base)
+    (let [q (fn [s] (str "'" (clojure.string/replace s "'" "'\\''") "'"))]
+      (str "git -C " (q path) " reset --soft " base
+           " && git -C " (q path) " commit -S -m " (q (str "switchfield: " run-id))))))
+
 (defn step-name
   "The agent name of step i, \"command\" for a command step."
   [steps i]
@@ -96,7 +106,8 @@
               :resumed? (boolean (:resumed? header))
               :worktree? (boolean wt)
               :worktree-path (:path wt)}
-       terminal (assoc :exit-status (:status terminal))))))
+       terminal (assoc :exit-status (:status terminal))
+       (and (= :success (:status terminal)) wt) (assoc :squash-command (squash-command wt))))))
 
 (defn unfinished?
   "True when the latest record neither succeeded nor is still being run.

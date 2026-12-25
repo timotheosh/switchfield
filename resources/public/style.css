@@ -184,3 +184,5 @@ svg.flow { display:block; }
 .redirects ul { margin:.2rem 0; padding-left:1.2rem; }
 .finding { margin:.4rem 0; padding:.3rem .6rem; border-left:3px solid var(--line); overflow-wrap:anywhere; }
 .redirects li, .why li { border:0; padding:0; background:none; box-shadow:none; }
+.squash { margin:.4rem 0; padding:.4rem .75rem; background:var(--card); border:1px solid var(--line); border-left:3px solid var(--ok); border-radius:var(--radius); }
+.squash-cmd { margin:.3rem 0; padding:.4rem .6rem; border:1px solid var(--line); border-radius:var(--radius); overflow-x:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:.85em/1.45 ui-monospace,monospace; }

@@ -349,12 +349,17 @@
     (testing "it ran on a new branch, and the worktree is reported"
       (is (str/includes? (gt/sh! (:root env) "git" "branch" "--list" "switchfield/main/r1")
                          "switchfield/main/r1"))
-      (is (= {:path wt :branch "switchfield/main/r1" :run-id "r1" :reused? false}
+      (is (= {:path wt :branch "switchfield/main/r1" :run-id "r1" :reused? false :base head}
              (:worktree r)))
       (is (= (:worktree r) (:worktree (header r)))))
-    (testing "nothing is committed or moved"
+    (testing "the main checkout's branch does not move; the run's branch gets one unsigned commit per stage"
       (is (= head (str/trim (gt/sh! (:root env) "git" "rev-parse" "HEAD"))))
-      (is (= head (str/trim (gt/sh! (:root env) "git" "rev-parse" "switchfield/main/r1")))))
+      (is (= ["switchfield: stage 1 (impl) of run r1"]
+             (str/split-lines (gt/sh! wt "git" "log" "--format=%s" (str head "..HEAD")))))
+      (is (= "N" (str/trim (gt/sh! wt "git" "log" "-1" "--format=%G?"))) "not signed")
+      (is (= ["src/new.clj"]
+             (str/split-lines (gt/sh! wt "git" "show" "--name-only" "--format=" "HEAD")))
+          "only what the stage changed"))
     (testing "setup order: the .gitignore is written before the baselines, so the first attempt is clean"
       (is (= [] (:violations (first (attempts r)))))
       (is (= ["worktrees/" "*/lock" "*/db/" "*/logs/"]
@@ -884,6 +889,11 @@
     (testing "when resumed, neither completed stage is redispatched"
       (is (= :success (:status r2)))
       (is (= [2] (dispatched r2))))
+    (testing "each stage is one commit on the same base"
+      (is (= (:base (:worktree r1)) (:base (:worktree r2))))
+      (is (= 3 (count (str/split-lines
+                       (gt/sh! (:path (:worktree r2)) "git" "log" "--format=%s"
+                               (str (:base (:worktree r2)) "..HEAD")))))))
     (testing "the same run and worktree carry on, and the header says what was skipped"
       (is (= (:path (:worktree r1)) wt))
       (is (= (:record r1) (:record r2)))
@@ -959,6 +969,12 @@
     (testing "uncommitted work in the pipeline's work dir is gone; the main checkout is untouched"
       (is (not (.exists (io/file (:path (:worktree r2)) "untracked.txt"))))
       (is (= "main checkout" (slurp (io/file (:root env) "keep-me.txt")))))
+    (testing "the branch went back to its base, so each stage is committed once"
+      (is (= (:base (:worktree r1)) (:base (:worktree r2))))
+      (let [subjects (str/split-lines (gt/sh! (:path (:worktree r2)) "git" "log" "--format=%s"
+                                              (str (:base (:worktree r2)) "..HEAD")))]
+        (is (= 3 (count subjects)))
+        (is (= 3 (count (distinct subjects))))))
     (testing "the header says so, and the earlier run's history is still in Datalevin"
       (is (= {:restarted? true :generation 1}
              (select-keys (first (latest-invocation r2)) [:restarted? :generation])))

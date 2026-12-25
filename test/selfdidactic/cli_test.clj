@@ -453,3 +453,11 @@
 (deftest timestamped-leads-with-the-log-line-time
   (is (= "13:05:30 Error: x"
          (sut/timestamped "Error: x" (java.time.LocalTime/of 13 5 30)))))
+
+(deftest a-successful-worktree-run-prints-how-to-squash-its-stage-commits
+  (let [r (sut/outcome->response {:status :success
+                                  :worktree {:path "/r/wt" :base "abc123" :run-id "r1"}})]
+    (is (str/starts-with? (:stdout r) "worktree: /r/wt\nsquash: git -C '/r/wt' reset --soft abc123")))
+  (testing "a run that did not record its base prints only the worktree"
+    (is (= "worktree: /r/wt"
+           (:stdout (sut/outcome->response {:status :success :worktree {:path "/r/wt" :run-id "r1"}}))))))

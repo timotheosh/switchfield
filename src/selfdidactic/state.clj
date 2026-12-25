@@ -69,6 +69,7 @@
      :status        (:run/status m)
      :worktree?     (:run/worktree? m)
      :baseline-tree (:run/baseline-tree m)
+     :baseline-head (:run/baseline-head m)
      :cursor        (:run/cursor m)
      :feedback      (:run/feedback m)
      :intervals     (mapv #(d/pull db '[*] %)
@@ -107,8 +108,9 @@
 
 (defn begin-run!
   "Record a new run that starts at the first stage; its entity id. `run`:
-  :run-id :generation :worktree? :baseline-tree."
-  [store {:keys [run-id generation worktree? baseline-tree]}]
+  :run-id :generation :worktree? :baseline-tree, and :baseline-head, the commit a
+  worktree run's branch started from (nil when stages are not committed)."
+  [store {:keys [run-id generation worktree? baseline-tree baseline-head]}]
   (with-conn store
     (fn [conn]
       (-> (d/transact! conn [(cond-> {:db/id -1 :run/id run-id :run/generation generation
@@ -117,6 +119,7 @@
                               :run/status :running
                               :run/feedback []
                               :run/cursor {:g 0 :redirects {} :context {} :feedback []}}
+                              baseline-head (assoc :run/baseline-head baseline-head)
                               (map? store) (assoc :run/scope (:scope store)))])
           :tempids (get -1)))))
 

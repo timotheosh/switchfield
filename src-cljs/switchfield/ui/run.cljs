@@ -128,6 +128,15 @@
           (for [[k f] (map-indexed vector findings)] ^{:key k} [finding-view f])
           [:div.muted "No findings were recorded for it."])]])))
 
+(defn- squash-panel
+  "The command that combines the run's stage commits into one signed commit."
+  [command]
+  (when command
+    [:div.squash
+     [:div.muted "The run committed each stage, unsigned. To combine them into one signed commit, run:"]
+     [:pre.squash-cmd command]
+     [:button {:on-click #(.writeText js/navigator.clipboard command)} "Copy"]]))
+
 (defn controls
   "Run (hidden while a run is unfinished: the CLI would resume it anyway),
   Resume and Restart; Run and Resume are disabled on a running or stale lock."
@@ -166,6 +175,7 @@
                 (when (:exit-status rv) (str ", " (get exit-text (:exit-status rv) (name (:exit-status rv)))))
                 (when (:resumed? rv) " (resumed)")
                 (when (:worktree? rv) (str " in worktree " (:worktree-path rv))))]
+          [squash-panel (:squash-command rv)]
           [redirects-panel (:redirect-trail rv)]]))]))
 
 (defn log-pane []
