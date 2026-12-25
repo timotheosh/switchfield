@@ -28,6 +28,15 @@ Datalevin database's native libraries.
 $ java -jar switchfield-linux-x64.jar
 #+end_example
 
+#+begin_warning
+Do not overwrite the JAR while Switchfield or one of its runs is using it. A
+running Java process reads classes from the JAR as it needs them, so a replaced
+file makes it fail with =NoClassDefFoundError= (the UI's log view then reports
+"Load failed", and the run's agent step dies). Stop the UI and any run first, or
+download to a new file and =mv= it over the old one (the running process keeps
+the old file). An interrupted run can then be resumed.
+#+end_warning
+
 For building from source, see [[#development][Development]].
 
 ** Usage
