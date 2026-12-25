@@ -71,6 +71,11 @@
     (is (= [0 0] (map :attempts (take 2 (:steps v)))))
     (is (:resumed? v))))
 
+(deftest a-stage-the-run-reached-again-is-not-shown-as-skipped
+  (let [old-header (assoc header :skipped-stages [0 1])
+        v (m/run-view [old-header {:entry :stage-start :steps [1]}] steps :interrupted)]
+    (is (= [:ok :pending] (map :status (take 2 (:steps v)))))))
+
 (deftest mid-run-failed-attempt-and-mode
   (is (= :failed (:status (first (:steps (m/run-view [header (attempt 0 1 {:process :crashed})] steps))))))
   (is (= [true "/w"] ((juxt :worktree? :worktree-path)
