@@ -278,3 +278,30 @@
     (is (some? (m/skill-name-problem "ACD-skill")))
     (is (some? (m/skill-name-problem "a_b")))
     (is (= "acd" (m/skill-folder "skills/acd/SKILL.md")))))
+
+(deftest running-step-and-redirect-trail
+  (let [stage {:entry :stage-start :steps [1]}
+        found [{:problem "p" :evidence "e" :justification "j" :required-outcome "o"}]
+        rd (assoc redirect :findings found)
+        v (m/run-view [header (attempt 0 1) (attempt 1 1) (attempt 2 1) rd stage] steps)]
+    (testing "the current stage's steps are running, others keep their status"
+      (is (= [:ok :running :redirected] (map :status (take 3 (:steps v)))))
+      (is (= :redirected (:status (nth (:steps (m/run-view [(attempt 2 1) rd] steps)) 2))))
+      (is (not-any? #(= :running (:status %)) (:steps (m/run-view [header stage] steps :stale))))
+      (is (not-any? #(= :running (:status %))
+                    (:steps (m/run-view [header stage {:entry :terminal :status :success}] steps)))))
+    (testing "redirects are listed in order, with step names and findings"
+      (is (= [{:from 2 :to 1 :count 1 :findings found
+               :from-name (name (:agent (nth steps 2))) :to-name (name (:agent (nth steps 1)))}]
+             (:redirect-trail v)))))
+  (testing "a new generation starts with no violations and no redirects"
+    (let [v (m/run-view [header (attempt 0 1 {:violations [{:violation :no-work}]}) redirect
+                         {:entry :header :pipeline :development}] steps)]
+      (is (empty? (mapcat :violations (:steps v))))
+      (is (empty? (:redirect-trail v))))))
+
+(deftest violations-explain-themselves
+  (is (= "A file outside the paths this agent may write (:writes) was changed. (path: deps.edn)"
+         (m/violation-text {:violation :out-of-jurisdiction :path "deps.edn"})))
+  (is (re-find #"must change files" (m/violation-text {:violation :no-work})))
+  (is (= "Violation odd." (m/violation-text {:violation :odd}))))

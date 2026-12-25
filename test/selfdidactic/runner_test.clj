@@ -57,8 +57,8 @@
         r   (run-it! env {:impl (script-agent "cat >/dev/null; echo new > src/new.clj")} [step-impl])]
     (is (= :success (:status r)))
     (is (= "new\n" (slurp (io/file (:root env) "src/new.clj"))))
-    (testing "the record has a header, each attempt, and a terminal entry, in order"
-      (is (= [:header :attempt :terminal] (map :entry (entries r))))
+    (testing "the record has a header, each stage's start and attempt, and a terminal entry, in order"
+      (is (= [:header :stage-start :attempt :terminal] (map :entry (entries r))))
       (is (= {:pipeline :dev :spec-path "s.md"} (select-keys (first (entries r)) [:pipeline :spec-path]))))
     (testing "the agent got the prompt and spec on stdin"
       (is (str/starts-with? (:stdin (first (attempts r))) "PROMPT\n\n## Specification (s.md)\n\nSPEC\n\n"))
@@ -146,7 +146,7 @@
                 [step-impl])]
     (is (= :violations (:status r)))
     (is (not (.exists (io/file (:dir env) "runs/zzz.edn"))))
-    (is (= [:header :attempt :terminal] (map :entry (entries r))))
+    (is (= [:header :stage-start :attempt :terminal] (map :entry (entries r))))
     (is (= [".switchfield/main/runs/zzz.edn"] (map :path (:violations (first (attempts r))))))))
 
 (deftest expected-output-is-checked
@@ -421,7 +421,7 @@
     (is (= [".switchfield/main/runs/zzz.edn"] (map :path (:violations (first (attempts r))))))
     (is (not (.exists (io/file (:dir env) "runs/zzz.edn"))))
     (testing "the record survived the rollback"
-      (is (= [:header :attempt :terminal] (map :entry (entries r)))))))
+      (is (= [:header :stage-start :attempt :terminal] (map :entry (entries r)))))))
 
 (deftest a-write-to-the-main-checkout-is-rolled-back-and-retried
   (testing "the agent is told, and succeeds on the retry"
@@ -604,7 +604,12 @@
         (is (= :success (:status r)))
         (is (= [:impl :command :impl :command] (map :agent (attempts r))))
         (is (= {:exit-code 1} (:verdict (second (attempts r)))))
-        (is (some #(= {:entry :redirect :from 1 :to 0 :count 1} %) (entries r)))))
+        (is (some #(= {:entry :redirect :from 1 :to 0 :count 1 :findings [{:exit-code 1}]} %) (entries r)))
+        (testing "each stage is recorded when it starts, before its attempts"
+          (is (= [:header :stage-start :attempt :stage-start :attempt :redirect
+                  :stage-start :attempt :stage-start :attempt :terminal]
+                 (map :entry (entries r))))
+          (is (= [[0] [1] [0] [1]] (map :steps (filter #(= :stage-start (:entry %)) (entries r))))))))
     (testing "the redirected agent is told the verdict"
       (let [r (run-it! (setup!) {:impl impl} [step-impl (gate "test -f src/ok")])]
         (is (str/includes? (str (:stdin (nth (attempts r) 2))) ":exit-code 1"))))

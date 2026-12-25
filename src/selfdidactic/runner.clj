@@ -437,12 +437,20 @@
     (log/info message)
     (when event (draw! event))))
 
+(defn- redirect-findings
+  "Calculate the findings that sent the run back, as a vector: the verdict of
+  the member step `source`, one finding per element of a sequential verdict."
+  [members source]
+  (let [verdict (:verdict (first (filter #(= source (:step %)) members)))]
+    (cond (nil? verdict) [] (sequential? verdict) (vec verdict) :else [verdict])))
+
 (defn- run-stage!
   "Run a group of steps, announcing its start and end."
   [ctx members record total context]
   (let [agent (keyword (str/join "+" (map (comp name pipeline/step-label second) members)))
         event #(hash-map :index (ffirst members) :total total :agent agent :phase %)]
     (announce! ctx (pipeline/stage-started-message (ffirst members) total agent) (event :running))
+    (append! record {:entry :stage-start :steps (mapv first members)})
     (let [entry (run-step! ctx members record context)
           status (:step-status entry)]
       (announce! ctx (pipeline/stage-finished-message (ffirst members) total agent status)
@@ -540,7 +548,8 @@
                                    {:g next-g :redirects redirects :context {} :feedback pending})
                   (doseq [source sources]
                     (append! record {:entry :redirect :from source :to target
-                                     :count (get redirects source)}))
+                                     :count (get redirects source)
+                                     :findings (redirect-findings (:members entry) source)}))
                   (recur next-g done redirects pending))))
             (finish! ctx record (:step-status entry) done i wt)))))))
 

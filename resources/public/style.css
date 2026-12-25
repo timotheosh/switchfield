@@ -166,3 +166,21 @@ svg.flow { display:block; }
 .list { display: inline-flex; flex-direction: column; gap: .25rem; align-items: flex-start; }
 .list .row { display: flex; gap: .25rem; margin: 0; }
 .flowbar > button { width:100%; margin-bottom:.5rem; }
+
+/* a running step: three green lights chase each other (1; 1+2; 2; 2+3; 3; 3+1; ...) */
+.lights { display:inline-flex; gap:.25rem; vertical-align:middle; }
+.lights i { width:.6rem; height:.6rem; border-radius:50%; background:var(--ok); opacity:.15;
+  animation:light 1.8s step-end infinite; }
+.lights i:nth-child(1) { animation-delay:-.3s; }
+.lights i:nth-child(2) { animation-delay:-1.5s; }
+.lights i:nth-child(3) { animation-delay:-.9s; }
+@keyframes light { 0% { opacity:1; box-shadow:0 0 .4rem var(--ok); } 50% { opacity:.15; box-shadow:none; } }
+@media (prefers-reduced-motion: reduce) { .lights i { animation:none; opacity:1; } }
+.run.running { color:var(--ok); }
+.node:has(.run.running) { border-left-color:var(--ok); }
+.linkish { border:0; background:none; padding:0; color:inherit; font:inherit; text-decoration:underline; cursor:pointer; }
+.why { margin:.3rem 0 0; padding-left:1.2rem; font-size:.85em; color:var(--bad); }
+.redirects { margin:.4rem 0; padding:.4rem .75rem; background:var(--card); border:1px solid var(--line); border-left:3px solid var(--arrow); border-radius:var(--radius); }
+.redirects ul { margin:.2rem 0; padding-left:1.2rem; }
+.finding { margin:.4rem 0; padding:.3rem .6rem; border-left:3px solid var(--line); overflow-wrap:anywhere; }
+.redirects li, .why li { border:0; padding:0; background:none; box-shadow:none; }
