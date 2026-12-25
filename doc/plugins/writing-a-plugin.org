@@ -41,7 +41,7 @@ file name). Nothing else registers a plugin.
 - The prompt must reach the tool: on =:stdin= (preferred: no argument-length
   limit, and nothing for the tool to mistake for a flag) or inside =:argv=.
 - A prompt starting with =-= must never be a bare =:argv= element. If it has
-  to travel in =:argv=, join it to its flag (hermes: =--oneshot=<prompt>=).
+  to travel in =:argv=, join it to its flag (=--message=<prompt>=).
 - A nil or empty prompt throws =ex-info=.
 - Fixed facts about the tool (the subcommand, =--no-interactive=) belong in the
   plugin. Per-installation choices (the model flag, extra arguments) belong in
@@ -49,6 +49,40 @@ file name). Nothing else registers a plugin.
   harness's parameter mapping, and splice in the harness's =:extra-params=.
 - Never read the environment, the clock or the file system. =build-command= is
   a calculation.
+
+*** =translate= (optional)
+=(translate line)= calculates the common events in one line of the tool's
+line-delimited JSON output, already parsed into a map with keyword keys. A
+plugin with =translate= must make =build-command= ask for that format. It
+returns a sequence of events, =[]= for a known line with nothing to show, or
+=nil= for a line it does not know.
+
+An event is a map with a =:kind=:
+
+| =:kind=        | Other keys                  |
+|----------------+-----------------------------|
+| =:message=     | =:text=                     |
+| =:thought=     | =:text=                     |
+| =:tool-call=   | =:id= =:name= =:input=      |
+| =:tool-result= | =:id= =:output= =:error?=   |
+| =:reply=       | =:text= (the final answer)  |
+| =:error=       | =:text=                     |
+| =:raw=         | =:text= (added by Switchfield) |
+
+A line that is not a JSON object, that =translate= returns =nil= for or that
+makes it throw becomes =:raw=. Adjacent =:message= texts (and adjacent
+=:thought= texts) are joined with nothing between them, so a tool that prints
+whole blocks should end each with a newline, and one that streams chunks should
+not.
+
+The agent's answer (its =edn= block, its findings) is the last non-blank
+=:reply=, or else the =:message= texts. =:error= texts are added to the step's
+stderr. Output with no answer at all fails a step that has =:redirect= or whose
+agent has =:expects=. Without =translate= the answer is the tool's stdout as it
+is, and the live view shows its lines raw.
+
+Capture a real run's output as =test/fixtures/events/<name>.jsonl= and test
+=translate= against it.
 
 *** =exit-reasons= (optional)
 A map of exit code to a reason keyword: ={1 :error 130 :interrupted}=. It
@@ -146,6 +180,7 @@ the real binary.
 :END:
 
 - [ ] =src/selfdidactic/plugins/<name>.clj= with =build-command=.
+- [ ] =translate=, tested on captured output, if the tool prints structured events.
 - [ ] =exit-reasons= probed from the real binary.
 - [ ] =agent-profile= (and =:skills-directory=) if the tool reads agent files.
 - [ ] Skills delivered or rejected.

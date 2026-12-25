@@ -37,6 +37,12 @@
          (some-> (symbol (plugin-ns config) "exit-reasons") requiring-resolve deref)
          (:exit-codes harness)))
 
+(defn translator
+  "The plugin's `translate` fn, from one parsed output line to common events;
+  nil when the plugin has none."
+  [config]
+  (some-> (symbol (plugin-ns config) "translate") requiring-resolve deref))
+
 (defn profile-name
   "Calculate the native profile name (and file stem) for a timetable agent."
   [agent-id]

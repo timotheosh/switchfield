@@ -26,10 +26,32 @@
   [harness agent prompt]
   (when-not (and (string? prompt) (seq prompt))
     (throw (ex-info "Run requires a non-empty prompt" {:prompt prompt})))
-  {:argv (vec (concat [(:command harness) "chat" "--no-interactive"]
+  {:argv (vec (concat [(:command harness) "chat" "--no-interactive"
+                       "--output-format" "stream-json"]
                       (flags/flag-args (:model harness) (:model agent))
                       (:extra-params harness)))
    :stdin prompt})
+
+(defn- translate-update
+  [{:keys [sessionUpdate content toolCallId title rawInput rawOutput status]}]
+  (case sessionUpdate
+    "agent_message_chunk" [{:kind :message :text (:text content)}]
+    "agent_thought_chunk" [{:kind :thought :text (:text content)}]
+    "tool_call" [{:kind :tool-call :id toolCallId :name title :input rawInput}]
+    "tool_call_update" (if (#{"completed" "failed"} status)
+                         [{:kind :tool-result :id toolCallId :output rawOutput
+                           :error? (= "failed" status)}]
+                         [])
+    nil))
+
+(defn translate
+  "Calculate the common events for one parsed stream-json line; nil when the
+  line type is unknown."
+  [{:keys [type data]}]
+  (case type
+    ("runStarted" "metadata" "runFinished") []
+    "sessionUpdate" (translate-update (:update data))
+    nil))
 
 (defn- skill-resources
   "Calculate the profile's skill:// resources, one per agent skill."

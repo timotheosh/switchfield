@@ -147,11 +147,44 @@
       (when windows (.close (.getOutputStream p)))
       {:pid (.pid p) :argv argv :process p :log (str log)})))
 
-(defn read-log
-  "Contents of a step log; throws {:kind :forbidden} outside <dir>/logs."
+(defn- log-file
+  "The file rel names; throws {:kind :forbidden} outside <dir>/logs."
   [dir rel]
   (let [base (.getCanonicalFile (io/file dir "logs"))
         f    (.getCanonicalFile (let [r (io/file rel)] (if (.isAbsolute r) r (io/file base rel))))]
     (if (and (seq rel) (loop [p f] (cond (nil? p) false (= p base) true :else (recur (.getParentFile p)))))
-      (slurp f)
+      f
       (throw (ex-info "log outside logs dir" {:kind :forbidden :path rel})))))
+
+(defn read-log
+  "Contents of a step log; throws {:kind :forbidden} outside <dir>/logs."
+  [dir rel]
+  (slurp (log-file dir rel)))
+
+(def ^:private chunk-limit 262144)
+
+(defn- chunk-length
+  "How many of the bytes to consume: whole lines, or everything when at-end?. A
+  line longer than the limit is cut before a partial UTF-8 character."
+  [^bytes bs at-end?]
+  (let [n (alength bs)]
+    (if at-end?
+      n
+      (or (some #(when (= 10 (aget bs %)) (inc %)) (range (dec n) -1 -1))
+          (if (< n chunk-limit)
+            0
+            (or (some #(when (not= 0x80 (bit-and 0xC0 (aget bs %))) %) (range (dec n) 0 -1))
+                n))))))
+
+(defn read-chunk
+  "{:text s :offset n}: the whole lines of a step log from byte offset, at most
+  chunk-limit bytes; with done? the unterminated tail too. Same containment as
+  read-log."
+  [dir path offset done?]
+  (with-open [f (java.io.RandomAccessFile. ^java.io.File (log-file dir path) "r")]
+    (let [left (max 0 (- (.length f) offset))
+          bs   (byte-array (min left chunk-limit))
+          _    (.seek f offset)
+          _    (.readFully f bs)
+          n    (chunk-length bs (and done? (<= left chunk-limit)))]
+      {:text (String. bs 0 (int n) "UTF-8") :offset (+ offset n)})))

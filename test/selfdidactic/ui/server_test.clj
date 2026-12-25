@@ -196,3 +196,48 @@
         (is (= 200 (first (run {:spec-id id}))) "reuse is an explicit choice")
         (is (= 1 (count (:specs (second (call s "GET" "/api/specs"))))) "reusing saves no copy"))
       (is (= 404 (first (call s "GET" "/api/spec?path=..%2Fx.md")))))))
+
+(deftest live-events
+  (with-server [s root]
+    (let [dir  (io/file root ".switchfield/main")
+          out  (str (io/file dir "logs" "r" "step-0.out"))
+          err  (str (io/file dir "logs" "r" "step-0.err"))
+          line "{\"type\":\"text\",\"part\":{\"text\":\"hi\"}}\n"
+          big  "{\"type\":\"error\",\"error\":\"%s\"}\n"
+          get! (fn [offset path] (call s "GET" (str "/api/events?path=" offset ":" path)))]
+      (io/make-parents out)
+      (.mkdirs (io/file dir "runs"))
+      (spit (io/file dir "runs" "1.edn")
+            (str (pr-str {:entry :step-log :step 0 :plugin "opencode" :out out :err err}) "\n"))
+      (spit out line)
+      (spit err line)
+      (is (= [200 {:events [{:kind :message :text "hi\n"}] :offset (count line)}] (get! 0 out)))
+      (is (= [200 {:events [] :offset (count line)}] (get! (count line) out)))
+      (is (= :raw (-> (get! 0 err) second :events first :kind)) "stderr is not translated")
+      (spit out (format big (apply str (repeat 30000 "x"))))
+      (is (= 20000 (-> (get! 0 out) second :events first :text count)))
+      (spit out "{\"type\":\"tool_use\",\"part\":{\"id\":\"1\",\"tool\":\"t\",\"state\":{\"output\":7}}}\n")
+      (is (= "7" (-> (get! 0 out) second :events second :output)))
+      (spit out "{\"type\":\"tool_use\",\"part\":{\"id\":\"1\",\"tool\":\"t\",\"state\":{\"input\":{\"/a b\":1},\"output\":{\"{c}\":2}}}}\n")
+      (let [[call* result] (:events (second (get! 0 out)))]
+        (is (= "{:/a b 1}" (:input call*)) "odd keys arrive inside a string")
+        (is (= "{:{c} 2}" (:output result))))
+      (is (= 404 (first (get! 0 (str (io/file dir "runs" "1.edn"))))) "unlisted path")
+      (is (= 400 (first (get! "x" out))))
+      (is (= [400 {:error :missing-path}] (call s "GET" "/api/events"))))))
+
+(deftest live-events-of-a-finished-step-and-a-missing-plugin
+  (with-server [s root]
+    (let [dir  (io/file root ".switchfield/main")
+          out  (str (io/file dir "logs" "r" "step-0.out"))
+          rec  (io/file dir "runs" "1.edn")
+          get! #(second (call s "GET" (str "/api/events?path=0:" out)))]
+      (io/make-parents out)
+      (.mkdirs (io/file dir "runs"))
+      (spit out "tail")
+      ;; a live lock, so only the record can say that the step ended
+      (spit (io/file dir "lock") "unreadable {")
+      (spit rec (str (pr-str {:entry :step-log :step 0 :plugin "gone" :out out}) "\n"))
+      (is (= [] (:events (get!))))
+      (spit rec (str (pr-str {:entry :attempt :step 0}) "\n") :append true)
+      (is (= [{:kind :raw :text "tail"}] (:events (get!)))))))

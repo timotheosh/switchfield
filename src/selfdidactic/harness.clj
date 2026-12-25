@@ -1,5 +1,6 @@
 (ns selfdidactic.harness
   "Run a harness command as a subprocess and classify the outcome."
+  (:require [clojure.java.io :as io])
   (:import [java.io File]
            [java.lang ProcessBuilder$Redirect]
            [java.util.concurrent TimeUnit]))
@@ -58,30 +59,58 @@
 
 (defn- run-in-files!
   "Run the builder's process with stdin from `in` (or nil), output captured in
-  the temp files, so a chatty child can never block on a full pipe."
+  the files, so a chatty child can never block on a full pipe."
   [argv dir {:keys [env timeout-ms exit-reasons merge-err?]} ^File in ^File out ^File err]
-  (let [process (.start (builder argv dir env in out err merge-err?))
-        timed-out? (await-exit! process timeout-ms)]
-    (classify {:exit (.exitValue process) :out (slurp out) :err (slurp err)
-               :timed-out? timed-out?}
-              exit-reasons)))
+  ;; Opened before the start and read through these streams, so output survives
+  ;; the child removing or renaming the files.
+  (with-open [out-stream (io/input-stream out)
+              err-stream (io/input-stream err)]
+    (let [process (.start (builder argv dir env in out err merge-err?))
+          timed-out? (await-exit! process timeout-ms)]
+      (classify {:exit (.exitValue process)
+                 :out (slurp out-stream) :err (slurp err-stream)
+                 :timed-out? timed-out?}
+                exit-reasons))))
+
+(defn- temp-file ^File [kind]
+  (File/createTempFile (str "switchfield-" kind "-") ".txt"))
+
+(defn- output-files
+  "Where the child's output goes: the named files, to be kept, or temp files to
+  delete. Naming files is only logging, so failing to create them does not stop
+  the run."
+  [{:keys [out-file err-file]}]
+  (let [temps (fn [] (let [out (temp-file "out")
+                           err (temp-file "err")]
+                       {:out out :err err :temps [out err]}))]
+    (if-not (and out-file err-file)
+      (temps)
+      (try
+        (doseq [f [out-file err-file]]
+          (io/make-parents f)
+          (spit f ""))
+        {:out (io/file out-file) :err (io/file err-file)}
+        (catch java.io.IOException e
+          (assoc (temps) :log-failed (.getMessage e)))))))
 
 (defn start
   "Run argv in dir and return its classified result. Options: :stdin text for
   the child, :env extra environment, :timeout-ms (none when nil),
   :exit-reasons {exit-code reason} naming a crash, :merge-err? to interleave
-  stderr into stdout (as 2>&1). A command
-  that cannot be started is a :harness-error result."
+  stderr into stdout (as 2>&1), :out-file and :err-file paths to keep the
+  output in (used only as a pair; one alone is ignored). A command that cannot be started is a :harness-error result; files
+  that cannot be created are a :log-failed message on an otherwise normal one."
   ([argv dir] (start argv dir {}))
   ([argv dir {:keys [stdin] :as options}]
    (when (nil? dir)
      (throw (ex-info "start requires a working directory" {:dir dir})))
-   (let [out (File/createTempFile "switchfield-out-" ".txt")
-         err (File/createTempFile "switchfield-err-" ".txt")
-         in  (when stdin (doto (File/createTempFile "switchfield-in-" ".txt")
-                           (spit stdin)))]
+   (let [{:keys [out err temps log-failed]} (output-files options)
+         in (when stdin (doto (temp-file "in")
+                          (spit stdin)))]
      (try
-       (run-in-files! argv dir options in out err)
-       (catch java.io.IOException e (launch-failure e))
+       (cond-> (try
+                 (run-in-files! argv dir options in out err)
+                 (catch java.io.IOException e (launch-failure e)))
+         log-failed (assoc :log-failed log-failed))
        (finally
-         (doseq [f [out err in] :when f] (.delete ^File f)))))))
+         (doseq [f (conj (vec temps) in) :when f] (.delete ^File f)))))))

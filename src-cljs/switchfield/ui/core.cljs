@@ -6,6 +6,7 @@
             [switchfield.ui.api :as api]
             [switchfield.ui.dropdown :as dropdown]
             [switchfield.ui.help :as help]
+            [switchfield.ui.live :as live]
             [switchfield.ui.panels :as panels]
             [switchfield.ui.pipelines :as pipelines]
             [switchfield.ui.raw :as raw]
@@ -130,7 +131,7 @@
        label])]])
 
 (defn app []
-  (let [{:keys [view error tab mode pipeline notice]} @state/app
+  (let [{:keys [view error tab mode pipeline notice] shown :live} @state/app
         lock (:state (:lock view))]
     [:main
      [:div.top
@@ -150,12 +151,17 @@
      (when (= :help tab) [help/screen])
      (when view
        [:div
-        [run/poller]
+        [run/poller live/poll!]
         (when (not= :help tab)
           [:div
            [context-bar view @state/app]
            (case tab
-             :pipelines [pipelines/tab view]
+             :pipelines (if (:open? shown)
+                          [live/screen view]
+                          [:<>
+                           (when (= :running lock)
+                             [:button {:on-click live/open!} "Live view"])
+                           [pipelines/tab view]])
              :raw [raw/raw view]
              [panels/panel view tab])])])]))
 

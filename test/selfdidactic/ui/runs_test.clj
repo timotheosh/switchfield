@@ -104,3 +104,21 @@
     (spit log "stale error from an earlier run\n")
     (.waitFor ^Process (:process (runs/start-run! {:root root :dir d :java (str stub) :pipeline :dev})))
     (is (= "new\n" (slurp log)))))
+
+(deftest read-chunk-returns-whole-lines
+  (let [d (tmp) f (io/file d "logs" "a.out")
+        put (fn [^String s] (io/make-parents f) (spit f s :encoding "UTF-8"))]
+    (put "a\nb")
+    (is (= {:text "a\n" :offset 2} (runs/read-chunk d "a.out" 0 false)))
+    (is (= {:text "a\nb" :offset 3} (runs/read-chunk d "a.out" 0 true)))
+    (is (= {:text "" :offset 9} (runs/read-chunk d "a.out" 9 true)))
+    (with-open [o (io/output-stream f)] (.write o (byte-array [97 10 -61])))
+    (is (= {:text "a\n" :offset 2} (runs/read-chunk d (str f) 0 false)) "half a character stays unread")
+    (put (str "x" (apply str (repeat 150000 "\u00e9"))))
+    (let [{:keys [text offset]} (runs/read-chunk d "a.out" 0 false)]
+      (is (= 262143 offset) "cut at a character boundary")
+      (is (not (str/includes? text "\ufffd"))))
+    (with-open [o (io/output-stream f)] (.write o (byte-array 300000 (byte -128))))
+    (is (= 262144 (:offset (runs/read-chunk d "a.out" 0 false))) "no boundary at all still advances")
+    (spit (io/file d "secret") "no")
+    (is (= :forbidden (:kind (try (runs/read-chunk d "../secret" 0 true) (catch Exception e (ex-data e))))))))

@@ -88,3 +88,23 @@
   (testing "an explicit :env still wins"
     (is (some #{"PWD=/x"}
               (str/split-lines (:out (sut/start ["env"] (temp-dir) {:env {"PWD" "/x"}})))))))
+
+(deftest keeps-output-files
+  (let [d (temp-dir)
+        r (sut/start ["sh" "-c" "echo hi; echo no >&2"] d {:out-file (str d "/l/o") :err-file (str d "/l/e")})]
+    (is (= ["hi\n" "no\n"] [(:out r) (:err r)]))
+    (is (= "hi\n" (slurp (str d "/l/o"))))
+    (is (= "no\n" (slurp (str d "/l/e"))))
+    (is (not (contains? r :log-failed)))))
+
+(deftest unwritable-log-still-runs
+  (let [r (sut/start ["sh" "-c" "echo hi"] "." {:out-file "/dev/null/x/o" :err-file "/dev/null/x/e"})]
+    (is (= :ok (:process r)))
+    (is (= "hi\n" (:out r)))
+    (is (:log-failed r))))
+
+(deftest deleted-log-dir-does-not-fail-the-run
+  (let [d (temp-dir)
+        r (sut/start ["sh" "-c" "echo hi; rm -rf l"] d {:out-file (str d "/l/o") :err-file (str d "/l/e")})]
+    (is (= :ok (:process r)))
+    (is (= "hi\n" (:out r)))))

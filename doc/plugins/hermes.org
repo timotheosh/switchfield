@@ -4,12 +4,12 @@
 :END:
 
 Runs an agent with [[https://github.com/NousResearch/hermes-agent][hermes]] in
-one-shot mode (=-z/--oneshot=).
+non-interactive mode (=hermes chat=).
 
 #+begin_quote
-*Status:* the argument mapping and exit codes below come from the plugin's
-code, its tests, and =hermes --help=. Unlike opencode, a real hermes run has
-not been exercised through the pipeline runner.
+*Status:* the event translation is tested against output captured from a real
+=hermes chat= run. A full pipeline run through the runner has not been
+exercised.
 
 #+end_quote
 
@@ -35,7 +35,7 @@ plugin = "hermes"
   {:command "hermes"
    :model {:parameter "-m"}
    :skill {:parameter "--skills" :plural true}
-   :extra-params ["--accept-hooks"]
+   :extra-params ["--accept-hooks"]   ; optional, see Permissions
    :exit-codes {}}}}
 #+end_src
 
@@ -44,7 +44,7 @@ plugin = "hermes"
 | =:command=      | The executable.                                                                                                                                                                                         |
 | =:model=        | ={:parameter "-m"}=: an agent's =:model= is passed as =-m <model>=.                                                                                                                                     |
 | =:skill=        | ={:parameter "--skills" :plural true}=: each of an agent's =:skills= becomes its own =--skills <name>=. Without this mapping an agent that lists skills is a problem.                                   |
-| =:extra-params= | Extra arguments, passed through as-is before the prompt. For unattended runs consider =--accept-hooks= (approve unseen shell hooks) and, at your own risk, =--yolo= (skip dangerous-command approvals). |
+| =:extra-params= | Extra arguments, passed through as-is after the other flags. See =--accept-hooks= below.                                                                                                                 |
 | =:exit-codes=   | Optional ={code reason}= entries that extend the defaults below.                                                                                                                                        |
 
 ** Agent
@@ -73,14 +73,31 @@ By default the agent's working directory is the run's own git worktree (see
 [[file:../../README.org#run-worktrees][Run worktrees]]), not your checkout; with =--no-worktree= it is
 the project root.
 
-The command is =hermes [-m model] [--skills name]... [extra-params] --oneshot=<prompt>=. Hermes prints only the final response on stdout in this
-mode. The prompt is joined onto =--oneshot== in a single argument so a prompt
-starting with =-= is not parsed as a flag.
+The command is =hermes chat --query-file - --format stream-json --yolo
+[-m model] [--skills name]... [extra-params]=. The prompt goes on *stdin*, so
+a long prompt never hits the argument-length limit and a prompt that starts
+with =-= can't be mistaken for a flag.
 
-Because the prompt travels in the argument list, the operating system's limit
-on one argument (128 KiB on Linux) applies. A prompt over that limit is reported
-as a problem before anything runs. (Whether hermes can read its prompt from
-stdin is not yet checked.)
+** Permissions
+:PROPERTIES:
+:CUSTOM_ID: permissions
+:END:
+
+=--yolo= is always passed: it skips dangerous-command approvals, which nobody
+could answer during a run. Switchfield checks an agent's =:writes= after each
+step; it does not stop the agent from acting during the step.
+
+Unseen shell hooks declared in hermes's =config.yaml= are no longer accepted
+automatically, as the earlier =-z= mode did. To restore that, add
+=--accept-hooks= to the harness:
+
+#+begin_src clojure
+{:harnesses {:hermes {:extra-params ["--accept-hooks"]}}}
+#+end_src
+
+** Live output
+The [[file:../../README.org#live-view][live view]] shows messages, tool calls,
+tool results and the final reply. Hermes does not send thoughts in this format.
 
 ** Exit codes
 :PROPERTIES:
@@ -89,8 +106,7 @@ stdin is not yet checked.)
 
 | Code | Reason         |
 |------+----------------|
-| 1    | =:no-output=   |
-| 2    | =:failed=      |
+| 1    | =:failed=      |
 | 130  | =:interrupted= |
 
 Other non-zero codes are =:unknown=. Extend or override them with

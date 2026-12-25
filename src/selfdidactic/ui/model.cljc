@@ -112,6 +112,57 @@
        terminal (assoc :exit-status (:status terminal))
        (and (= :success (:status terminal)) wt) (assoc :squash-command (squash-command wt))))))
 
+(defn step-logs
+  "Calculate {step-index {:out path :err path}} of the latest generation of a
+  run: entries since the last :header, the latest attempt of each step."
+  [entries]
+  (let [at (or (last (keep-indexed #(when (= :header (:entry %2)) %1) entries)) 0)]
+    (into {} (for [e (drop at entries) :when (= :step-log (:entry e))]
+               [(:step e) (select-keys e [:out :err])]))))
+
+(defn failed-attempt
+  "Calculate why the step's latest attempt in the latest generation was not ok:
+  {:process :reason :err :violations}; nil when it was ok or there is none."
+  [entries step]
+  (let [at (or (last (keep-indexed #(when (= :header (:entry %2)) %1) entries)) 0)
+        e  (last (filter #(and (= :attempt (:entry %)) (= step (:step %))) (drop at entries)))]
+    (when (and e (or (seq (:violations e))
+                     (not= :ok (:process e))
+                     (= :step-failed (:step-status e))))
+      (select-keys e [:process :reason :err :violations]))))
+
+(defn live-step
+  "The step index the live view shows: selected if set, else the first running
+  step of a run-view's :steps, else the last one that has run; else nil."
+  [view-steps selected]
+  (let [index-where (fn [pred] (keep-indexed #(when (pred %2) %1) view-steps))]
+    (or selected
+        (first (index-where #(= :running (:status %))))
+        (last (index-where #(pos? (:attempts %)))))))
+
+(defn run-mark
+  "What changes in a polled run when a run has written to its record."
+  [run]
+  [(:file run) (count (:entries run))])
+
+(defn still-starting?
+  "True while a requested start has shown no result. starting is {:mark
+  <run-mark at the click> :until ms :posted? <the server accepted it>}. A child
+  exit counts only once posted: before that it is an earlier child's."
+  [{:keys [mark until posted?]} run now]
+  (and (< now until)
+       (not= :running (:state (:lock run)))
+       (= mark (run-mark run))
+       (not (and posted? (:child run)))))
+
+(defn output-placeholder
+  "What the live view says while the shown step has no events."
+  [step logs running? loaded?]
+  (cond (or running? (nil? step)) "Waiting for output…"
+        (nil? logs) "This step has no live output."
+        (not loaded?) "loading…"
+        :else "No output."))
+
 (defn unfinished?
   "True when the latest record neither succeeded nor is still being run.
   lock is the lock state: :none, :running or :stale."

@@ -87,7 +87,7 @@ By default the agent's working directory is the run's own git worktree (see
 [[file:../../README.org#run-worktrees][Run worktrees]]), not your checkout; with =--no-worktree= it is
 the project root.
 
-The command is =opencode run [-m model] [extra-params]=. The prompt (the
+The command is =opencode run --format json --thinking [-m model] [extra-params]=. The prompt (the
 prompt file plus the specification) goes on *stdin*, so a long prompt never
 hits the operating system's argument-length limit and a prompt that starts
 with =-= can't be mistaken for a flag.
@@ -97,6 +97,14 @@ denied. Switchfield checks an agent's =:writes= after each step and rolls the
 step back on a violation; it does not stop the agent from writing during the
 step, and it cannot see changes outside the repository or to ignored paths.
 Treat =--auto= accordingly.
+
+** Live output
+The [[file:../../README.org#live-view][live view]] shows messages, thoughts and
+tool calls, each when its block is complete rather than word by word. A tool
+call and its result arrive together, after the tool has run. Thoughts need a
+model with reasoning turned on, usually by a variant on the model name, such as
+=:model "openrouter/~deepseek/deepseek-pro-latest#high"=. Without it none were
+printed by the model probed.
 
 ** Exit codes
 :PROPERTIES:
