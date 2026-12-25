@@ -475,15 +475,33 @@
                         :after-tree (get-in entry [:after :tree])}
                        cursor))
 
+(defn- base-head
+  "The commit a worktree run's branch started from: the saved run's when it is
+  resumed or restarted (nil for one saved before stages were committed, which
+  then commits nothing), else where the new branch is now."
+  [{:keys [saved]} work-dir]
+  (if saved (:baseline-head saved) (git/head work-dir)))
+
+(defn- commit-stage!
+  "Commit a finished stage's changes on a worktree run's branch, unsigned, so a
+  later stage can never lose them. The runner's own .switchfield/ is not part
+  of the work."
+  [{:keys [work-dir base-head run-id]} g entry]
+  (when base-head
+    (when-let [paths (seq (remove #(str/starts-with? % ".switchfield/") (:changed entry)))]
+      (git/commit-paths! work-dir paths
+                         (str "switchfield: stage " (inc g) " (" (name (:agent entry)) ") of run " run-id)))))
+
 (defn- begin-state!
   "Open this invocation's run in Datalevin: the saved run when resuming, else a
   new one (a restart supersedes the saved run, keeping its history). Returns
   the entity id."
-  [{:keys [store run-id worktree? saved saved-run restart? generation]} baseline-tree]
+  [{:keys [store run-id worktree? saved saved-run restart? generation base-head]} baseline-tree]
   (if (and saved (not restart?))
     (:eid saved)
     (let [eid (state/begin-run! store {:run-id run-id :generation generation
-                                     :worktree? worktree? :baseline-tree baseline-tree})]
+                                     :worktree? worktree? :baseline-tree baseline-tree
+                                     :baseline-head base-head})]
       (when saved-run (state/finish-run! store (:eid saved-run) :superseded))
       eid)))
 
@@ -491,13 +509,14 @@
   "Make the work dir match what the saved state says it should be before
   anything is dispatched: the last kept stage's output when resuming, the
   run's baseline when restarting. Scoped to the work dir."
-  [{:keys [saved plan restart? run-id]} work-dir]
+  [{:keys [saved plan restart? run-id base-head]} work-dir]
   (cond
     plan
     (git/reset-to-tree! work-dir (:restore-to plan))
 
     (and saved restart? (= run-id (:run-id saved)))
-    (git/reset-to-tree! work-dir (:baseline-tree saved))))
+    (do (when base-head (git/reset-head! work-dir base-head))
+        (git/reset-to-tree! work-dir (:baseline-tree saved)))))
 
 (defn- execute!
   [{:keys [dir store root timetable pipeline-name spec writes run-id worktree? plan saved restart?
@@ -506,7 +525,9 @@
   (let [wt       (when worktree? (setup-worktree! ctx))
         _        (when wt (ensure-state-gitignore! root))
         work-dir (if wt (:path wt) root)
-        ctx      (assoc ctx :work-dir work-dir)
+        base     (when wt (base-head ctx work-dir))
+        wt       (cond-> wt base (assoc :base base))
+        ctx      (assoc ctx :work-dir work-dir :base-head base)
         _        (reconcile! ctx work-dir)
         created  (ensure-dirs! work-dir writes)
         ctx      (assoc ctx :eid (begin-state! ctx (:tree (git/snapshot work-dir))))
@@ -533,7 +554,8 @@
               entry    (run-stage! ctx members record (count steps) {})
               pending  (state/pending-findings store (:eid ctx))
               done     (conj done entry)
-              i        (:step entry)]
+              i        (:step entry)
+              _        (when (#{:ok :redirect} (:step-status entry)) (commit-stage! ctx g entry))]
           (case (:step-status entry)
             :ok (do (complete-stage! ctx g entering entry
                                      {:g (inc g) :redirects redirects :context {} :feedback pending})

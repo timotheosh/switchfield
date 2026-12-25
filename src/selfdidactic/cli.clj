@@ -9,6 +9,7 @@
             [selfdidactic.startup :as startup]
             [selfdidactic.runner :as runner]
             [selfdidactic.timetable :as timetable]
+            [selfdidactic.ui.model :as ui-model]
             [selfdidactic.ui.server :as server]
             [selfdidactic.version :as version])
   (:import [java.io IOException]))
@@ -298,7 +299,9 @@
                      (when worktree (str "\nworktree: " (:path worktree))))]
     (case status
       :success (cond-> {:exit-code 0}
-                 worktree (assoc :stdout (str "worktree: " (:path worktree))))
+                 worktree (assoc :stdout (str "worktree: " (:path worktree)
+                                              (some->> (ui-model/squash-command worktree)
+                                                       (str "\nsquash: ")))))
       :problems {:exit-code exit-problem
                  :stderr (str "Error: cannot run pipeline:\n"
                               (str/join "\n" (map problem-line problems)))}

@@ -258,6 +258,28 @@
                    (filter #(str/starts-with? % "worktree ")
                            (str/split-lines (git! dir {} "worktree" "list" "--porcelain")))))))
 
+(defn head
+  "The commit HEAD names in dir."
+  [dir]
+  (git-line dir "rev-parse" "HEAD"))
+
+(defn reset-head!
+  "Move the current branch of dir to `commit`, leaving the files as they are."
+  [dir commit]
+  (git! dir {} "reset" "-q" "--mixed" commit))
+
+(defn commit-paths!
+  "Commit the changes at `paths` (additions, edits and deletions) on dir's
+  current branch, unsigned and without hooks; the new commit, or nil when
+  nothing differs from HEAD. Nothing else in the index is committed."
+  [dir paths message]
+  (git! dir {:env {"GIT_LITERAL_PATHSPECS" "1"}
+             :stdin (str/join "\u0000" paths)}
+        "add" "-A" "--pathspec-from-file=-" "--pathspec-file-nul")
+  (when (seq (str/trim (git! dir {} "diff" "--cached" "--name-only")))
+    (git! dir {} "commit" "-q" "--no-verify" "--no-gpg-sign" "-m" message)
+    (head dir)))
+
 (defn worktree-add!
   "Create a worktree at `path` on a new branch started from HEAD."
   [dir path branch]
