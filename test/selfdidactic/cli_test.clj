@@ -366,10 +366,10 @@
       (let [r (sut/outcome->response
                {:status :violations :step 0 :record "r.edn" :worktree wt
                 :steps [(assoc step :stopped? true
-                               :violations [{:violation :main-checkout-modified :path "notes.txt"}])]})]
+                               :violations [{:violation :git-dir-modified :path ".git/hooks/pre-commit"}])]})]
         (is (= 4 (:exit-code r)))
         (is (str/includes? (:stderr r) "nothing there was rolled back"))
-        (is (str/includes? (:stderr r) "notes.txt"))))))
+        (is (str/includes? (:stderr r) ".git/hooks/pre-commit"))))))
 
 (deftest ui-flag
   (let [c (sut/parse-command ["--headless" "--port" "9000"])]

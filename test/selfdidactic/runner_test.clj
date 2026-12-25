@@ -61,7 +61,9 @@
       (is (= [:header :attempt :terminal] (map :entry (entries r))))
       (is (= {:pipeline :dev :spec-path "s.md"} (select-keys (first (entries r)) [:pipeline :spec-path]))))
     (testing "the agent got the prompt and spec on stdin"
-      (is (= "PROMPT\n\n## Specification (s.md)\n\nSPEC" (:stdin (first (attempts r))))))
+      (is (str/starts-with? (:stdin (first (attempts r))) "PROMPT\n\n## Specification (s.md)\n\nSPEC\n\n"))
+      (is (str/includes? (:stdin (first (attempts r)))
+                         (str "Your working directory is " (:root env) "."))))
     (testing "the lock is released"
       (is (not (.exists (io/file (:dir env) "lock")))))))
 
@@ -421,18 +423,32 @@
     (testing "the record survived the rollback"
       (is (= [:header :attempt :terminal] (map :entry (entries r)))))))
 
-(deftest the-main-checkout-is-watched-but-never-restored
-  (let [env (setup!)
-        r   (wt-run env {:impl (script-agent "cat >/dev/null; echo x > ../../../notes.txt"
-                                             :max-violation-retries 2)}
-                    [step-impl])]
-    (is (= :violations (:status r)))
-    (testing "the run stops at once: no retry"
-      (is (= 1 (count (attempts r)))))
-    (is (= [{:violation :main-checkout-modified :path "notes.txt"}]
-           (:violations (first (attempts r)))))
-    (testing "nothing in the main checkout is rolled back"
-      (is (.exists (io/file (:root env) "notes.txt"))))))
+(deftest a-write-to-the-main-checkout-is-rolled-back-and-retried
+  (testing "the agent is told, and succeeds on the retry"
+    (let [env (setup!)
+          r   (wt-run env {:impl (script-agent (str "if cat | grep -q 'rolled back'; "
+                                                    "then echo ok > src/ok.clj; "
+                                                    "else echo x > ../../../notes.txt; fi")
+                                               :max-violation-retries 2)}
+                      [step-impl])]
+      (is (= :success (:status r)))
+      (is (= 2 (count (attempts r))))
+      (is (= [{:violation :main-checkout-modified :path "notes.txt"}]
+             (:violations (first (attempts r)))))
+      (testing "only that path is removed from the main checkout, and a patch keeps it"
+        (is (not (.exists (io/file (:root env) "notes.txt"))))
+        (let [patch (first (filter #(str/ends-with? (str %) ".patch")
+                                   (file-seq (io/file (:dir env) "logs"))))]
+          (is (some? patch))
+          (is (str/includes? (slurp patch) "notes.txt"))))))
+  (testing "an agent that keeps doing it ends the run with violations after its retries"
+    (let [env (setup!)
+          r   (wt-run env {:impl (script-agent "cat >/dev/null; echo x > ../../../notes.txt"
+                                               :max-violation-retries 1)}
+                      [step-impl])]
+      (is (= :violations (:status r)))
+      (is (= 2 (count (attempts r))))
+      (is (not (.exists (io/file (:root env) "notes.txt")))))))
 
 (deftest the-shared-git-directory-is-watched-in-both-modes
   (doseq [[label run script]

@@ -485,10 +485,12 @@ worktree, taken before and after every attempt:
 | Watched                                                  | A change is                                   |
 |----------------------------------------------------------+-----------------------------------------------|
 | the runner's state, =.switchfield/<branch>/= (not =db/= or =logs/=) | out of jurisdiction: rolled back, step retried |
-| the rest of the main checkout                            | stops the run (exit 4); never rolled back     |
+| the rest of the main checkout                            | rolled back (only those paths), step retried; a patch of what was removed is kept in =.switchfield/<branch>/logs/<run>/= |
 | the shared git directory: =config=, =hooks/=, =info/=      | stops the run (exit 4); never rolled back     |
 
-Do not edit the main checkout while a run is in progress. The git directory
+Do not edit the main checkout while a run is in progress: the runner cannot
+tell your edit from the agent's, so it rolls back both (your edit survives in
+the saved patch). The git directory
 watch also applies with =--no-worktree=. None of this is a sandbox: agents run
 with =--auto= and can still write outside the repository or to ignored paths.
 

@@ -186,6 +186,11 @@
                       {:kind :restore-failed :expected (:tree before) :actual (:tree now)})))
     now))
 
+(defn diff-trees
+  "The patch that turns tree `before-tree` into `after-tree`, as text."
+  [dir before-tree after-tree]
+  (git! dir {} "diff" "--binary" "--no-renames" before-tree after-tree))
+
 (defn restore-tree!
   "Restore the files that differ between two watcher trees of dir to `before`."
   [dir before-tree after-tree]

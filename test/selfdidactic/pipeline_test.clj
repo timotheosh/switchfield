@@ -27,9 +27,9 @@
   (is (= ["/r/.switchfield" "/r/.switchfield/feat%2Fx"] (sut/timetable-dirs "/r" "feat/x"))))
 
 (deftest compose-prompt-test
-  (is (= "PROMPT\n\n## Specification (s.md)\n\nSPEC"
+  (is (= (str "PROMPT\n\n## Specification (s.md)\n\nSPEC\n\n" (sut/jurisdiction-text nil ["src/"]))
          (sut/compose-prompt {:prompt-text "PROMPT" :spec {:path "s.md" :contents "SPEC"}
-                              :context {}})))
+                              :writes ["src/"] :context {}})))
   (testing "violations in the context are rendered for the agent"
     (let [text (sut/compose-prompt
                 {:prompt-text "P" :spec {:path "s" :contents "S"}
@@ -237,7 +237,7 @@
       (is (contains? (kinds (assoc base :branch "worktrees")) [:reserved-branch-name nil])))))
 
 (deftest watcher-violations-test
-  (testing "runner state is out of jurisdiction; the rest stops the run"
+  (testing "runner state is out of jurisdiction; the main checkout and git directory are reported"
     (is (= [{:violation :out-of-jurisdiction :path ".switchfield/main/runs/x"}
             {:violation :main-checkout-modified :path "notes.txt"}
             {:violation :git-dir-modified :path ".git/hooks/pre-commit"}]
@@ -246,9 +246,10 @@
              :git-dir-before {"config" "h"} :git-dir-after {"config" "h" "hooks/pre-commit" "n"}}))))
   (testing "nothing changed, nothing reported"
     (is (empty? (sut/watcher-violations {:git-dir-before {"config" "h"} :git-dir-after {"config" "h"}}))))
-  (testing "only the two outside-the-worktree kinds stop a run"
-    (is (every? sut/stop-violation? [{:violation :main-checkout-modified} {:violation :git-dir-modified}]))
-    (is (not-any? sut/stop-violation? [{:violation :out-of-jurisdiction} {:violation :git-tamper}
+  (testing "only a change to the shared git directory stops a run"
+    (is (sut/stop-violation? {:violation :git-dir-modified}))
+    (is (not-any? sut/stop-violation? [{:violation :main-checkout-modified}
+                                       {:violation :out-of-jurisdiction} {:violation :git-tamper}
                                        {:violation :no-work} {:violation :malformed-output}]))))
 
 (deftest verdict-test
@@ -386,3 +387,19 @@
     (is (= "/opt/oc/opencode" (:command (sut/agent-harness {} harness))))
     (is (= "/own/opencode" (:command (sut/agent-harness {:path "/own/opencode"} harness)))
         "the agent's own path wins")))
+
+(deftest the-prompt-says-where-the-agent-may-write
+  (let [text (sut/jurisdiction-text "/r/wt" ["src/" "test/"])]
+    (is (str/includes? text "Your working directory is /r/wt."))
+    (is (str/includes? text "only under: `src/`, `test/`"))
+    (is (str/includes? text "outside your working directory")))
+  (testing "an agent with no writes may not change files"
+    (is (str/includes? (sut/jurisdiction-text "/r/wt" []) "may not create or change any file")))
+  (testing "a work directory not yet known is left out"
+    (is (not (str/includes? (sut/jurisdiction-text nil ["src/"]) "working directory is"))))
+  (testing "it follows the specification and precedes a retry's context"
+    (let [prompt (sut/compose-prompt {:prompt-text "ROLE" :spec {:path "s.md" :contents "SPEC"}
+                                      :work-dir "/r/wt" :writes ["src/"]
+                                      :context {:violations [{:violation :no-work}] :writes ["src/"]}})]
+      (is (< (.indexOf prompt "## Specification") (.indexOf prompt "## Where you may write")
+             (.indexOf prompt "## Previous attempt rolled back"))))))
