@@ -61,8 +61,11 @@
          entries  (subvec (vec entries) at)
          header   (first (filter #(= :header (:entry %)) entries))
          terminal (last (filter #(= :terminal (:entry %)) entries))
-         kept     (set (mapcat (fn [g] (map :index (:members (nth (steps->layout steps) g nil))))
-                               (:skipped-stages header)))
+         resumed  (->> entries (filter #(= :stage-start (:entry %))) first :steps (reduce min 1e9))
+         kept     (->> (:skipped-stages header)
+                       (mapcat (fn [g] (map :index (:members (nth (steps->layout steps) g nil)))))
+                       (filter #(< % resumed))  ; a header from before the resume-point fix listed later stages too
+                       set)
          init     (vec (map-indexed
                         (fn [i _] {:status (if (kept i) :ok :pending) :attempts 0
                                    :redirects 0 :violations []})
