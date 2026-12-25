@@ -183,6 +183,13 @@
                    [{:problem :saved-state-lost :tree restore
                      :message "git no longer has the saved work; restart with --restart"}])}))
 
+(defn skipped-stages
+  "Calculate the groups a resumed run does not dispatch: the kept ones before
+  the group it continues from. A kept group at or after it (a reviewer that
+  redirected back, say) runs again."
+  [kept g]
+  (filterv #(< % g) kept))
+
 (defn resume-problems
   "Calculate the problems of picking up a saved run: it must have run in the
   same mode (a worktree or in place) unless it is being restarted."

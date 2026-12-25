@@ -403,3 +403,9 @@
                                       :context {:violations [{:violation :no-work}] :writes ["src/"]}})]
       (is (< (.indexOf prompt "## Specification") (.indexOf prompt "## Where you may write")
              (.indexOf prompt "## Previous attempt rolled back"))))))
+
+(deftest only-the-groups-before-the-resume-point-are-skipped
+  (is (= [0 1] (sut/skipped-stages [0 1] 2)))
+  (testing "after a redirect the reviewer's saved stage runs again"
+    (is (= [0 1] (sut/skipped-stages [0 1 2 3] 2))))
+  (is (= [] (sut/skipped-stages [] 0))))

@@ -543,7 +543,7 @@
                              :spec-sha256 (sha256 (:contents spec))
                              :timetable-sha256 (sha256 (pr-str (pipeline/canonical timetable)))}
                       wt (assoc :worktree wt)
-                      plan (assoc :resumed? true :skipped-stages (:kept plan))
+                      plan (assoc :resumed? true :skipped-stages (pipeline/skipped-stages (:kept plan) (:g start)))
                       (and saved restart? (= run-id (:run-id saved)))
                       (assoc :restarted? true :generation generation)))
     (loop [g (:g start) done [] redirects (:redirects start) pending (:feedback start)]
