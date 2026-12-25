@@ -188,11 +188,12 @@ svg.flow { display:block; }
 .squash-cmd { margin:.3rem 0; padding:.4rem .6rem; border:1px solid var(--line); border-radius:var(--radius); overflow-x:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:.85em/1.45 ui-monospace,monospace; }
 
 /* live run view: step sidebar and the shown step's events */
+body:has(.split.live) { max-width:none; }
 .live .sidebar { overflow-wrap:anywhere; }
 .live-log { max-height:70vh; overflow:auto; border:1px solid var(--line); border-radius:var(--radius); padding:.5rem .75rem; }
 .live pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font:.85em/1.45 ui-monospace,monospace; }
 .live details { margin:.3rem 0; color:var(--muted); }
-.live summary { cursor:pointer; overflow-wrap:anywhere; }
+.live summary { cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .live details pre { color:var(--fg); background:var(--card); padding:.4rem .6rem; }
 .live details.failed > summary { color:var(--bad); }
 @media (max-width: 40rem) { .split.live { flex-direction:column; align-items:stretch; } .live .sidebar { flex:none; } }

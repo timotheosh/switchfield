@@ -4,6 +4,7 @@
             [selfdidactic.plugins.events :as events]
             [selfdidactic.ui.model :as model]
             [switchfield.ui.api :as api]
+            [switchfield.ui.canvas :as canvas]
             [switchfield.ui.run :as run]
             [switchfield.ui.state :as state]))
 
@@ -79,7 +80,7 @@
 (defn- event-view [{:keys [kind text input output error?] tool :name}]
   (case kind
     :thought [:details [:summary "thought"] [:pre text]]
-    :tool-call [:details [:summary "⚙ " (str tool) " " [:span.muted (subs (str input) 0 80)]] [:pre input]]
+    :tool-call [:details [:summary "⚙ " (str tool) " " [:span.muted (subs (str input) 0 500)]] [:pre input]]
     :tool-result [:details {:class (when error? "failed")}
                   [:summary (if error? "tool error" "tool result")] [:pre output]]
     :reply [:details [:summary "final reply"] [:pre text]]
@@ -115,16 +116,17 @@
   (let [back (into {} (map (juxt :from :to)) (model/redirect-edges steps))
         auto (model/live-step (:steps rv) nil)]
     [:nav.sidebar {:aria-label "Pipeline steps"}
-     [:ul
-      (for [[n _] (map-indexed vector steps)
+     [canvas/arrowed steps {:style {:padding-right (+ 16 (* 9 (count back)))}}
+      [:ul
+       (for [[n _] (map-indexed vector steps)
             :let [status (when-not (:overlay-stale? rv) (:status (get (:steps rv) n)))]]
         ^{:key n}
-        [:li
+        [:li {:data-i n}
          [:button {:class (when (= n i) "sel") :aria-current (when (= n i) "step")
                    :on-click #(select! n auto)}
           (str "#" n " " (model/step-name steps n))
           (when status [:<> " · " (when (= :running status) [run/lights]) " " (name status)])
-          (when-let [to (back n)] [:div (str "back to #" to)])]])]]))
+          (when-let [to (back n)] [:div (str "back to #" to)])]])]]]))
 
 (defn- failure
   "Why the shown step's last attempt was not ok."

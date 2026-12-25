@@ -134,7 +134,8 @@ and is limited to `logs/`, like `read-log`. stderr is returned as `:raw`.
 - Thoughts and tool input/output are collapsible. `follow` keeps it scrolled to
   the end and turns off when the user scrolls up.
 - Polls on the existing 2 s cycle.
-- Redirect arrows are not drawn in the narrow sidebar; the "back to #n" label is.
+- The sidebar draws the redirect arrows and the "back to #n" label. The view
+  uses the full window width.
 
 ## Testing
 
