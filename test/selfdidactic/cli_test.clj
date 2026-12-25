@@ -300,6 +300,11 @@
         (is (str/includes? (:stderr r) "agent exit code 7"))
         (is (str/includes? (:stderr r) "crashed, error"))
         (is (str/includes? (:stderr r) "r.edn"))))
+    (testing "what a crashed agent said is shown beside its exit code"
+      (let [r (sut/outcome->response
+               {:status :step-failed :step 0 :record "r.edn"
+                :steps [(assoc step :err "\u001b[91mError: \u001b[0mModel unavailable: x\n")]})]
+        (is (str/includes? (:stderr r) "(agent exit code 7): Error: Model unavailable: x"))))
     (testing "an agent that could not start is a step failure (3), not a problem (1)"
       (let [r (sut/outcome->response
                {:status :step-failed :step 0 :record "r.edn"

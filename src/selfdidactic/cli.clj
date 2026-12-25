@@ -280,6 +280,13 @@
 
 (defn- problem-line [p] (str "  " (pr-str p)))
 
+(defn- agent-error
+  "Calculate what an agent said on stderr: colour codes removed, at most 300
+  characters, nil when it said nothing."
+  [err]
+  (let [text (some-> err (str/replace #"\u001b\[[0-9;]*m" "") str/trim)]
+    (when-not (str/blank? text) (subs text 0 (min 300 (count text))))))
+
 (defn outcome->response
   "Calculate response data from a runner outcome. Success is quiet apart from
   the path of the run's worktree; the agent's own exit code is reported in the
@@ -299,7 +306,7 @@
                     :stderr (str "Error: " where " failed: " (name (:process last-step))
                                  (some->> (:reason last-step) name (str ", "))
                                  (if-let [code (:exit-code last-step)]
-                                   (str " (agent exit code " code ")")
+                                   (str " (agent exit code " code ")" (some->> (agent-error (:err last-step)) (str ": ")))
                                    (str " (" (:err last-step) ")"))
                                  trailer)}
       :review-failed {:exit-code exit-review-failed
