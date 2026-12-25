@@ -4,6 +4,39 @@
 
 (declare steps->layout)
 
+(defn step-name
+  "The agent name of step i, \"command\" for a command step."
+  [steps i]
+  (let [s (nth steps i nil)]
+    (cond (:agent s) (name (:agent s)) s "command" :else (str "#" i))))
+
+(defn redirect-trail
+  "Calculate the redirects of a run in order: {:from :to :count :findings} with
+  the names of the two steps (:from-name :to-name). :findings are what the
+  reporting step found, as the runner recorded them."
+  [entries steps]
+  (vec (for [{:keys [entry from to] :as e} entries
+             :when (and (= :redirect entry) (integer? from) (integer? to))]
+         (assoc (select-keys e [:from :to :count :findings])
+                :from-name (step-name steps from) :to-name (step-name steps to)))))
+
+(def violation-explanations
+  "Why each kind of violation exists, in the words a person reading a run needs."
+  {:no-work "The agent finished without changing any file, but this step must change files (:must-change)."
+   :out-of-jurisdiction "A file outside the paths this agent may write (:writes) was changed."
+   :git-tamper "Git state changed (HEAD, a ref or the index); agents may not commit, reset, switch branches or stage."
+   :malformed-output "The agent's output did not have the expected shape."
+   :main-checkout-modified "The main checkout changed while the run used a worktree; the run stopped."
+   :git-dir-modified "The shared .git directory changed; the run stopped."})
+
+(defn violation-text
+  "Calculate the explanation of one violation, followed by its details."
+  [{:keys [violation] :as v}]
+  (let [details (dissoc v :violation)]
+    (str (get violation-explanations violation (str "Violation " (name violation) "."))
+         (when (seq details)
+           (str " (" (clojure.string/join ", " (map (fn [[k x]] (str (name k) ": " x)) details)) ")")))))
+
 (defn run-view
   "Calculate what the latest generation of a run looks like: only entries from
   the last :header on count (resume and restart append a new header to the
@@ -47,8 +80,14 @@
                            (not= :violations (:status (get view failed))))
                     (assoc-in view [failed :status] :failed)
                     view)
+         running? (and (not terminal) (= :running lock-state))
+         current  (when running?
+                    (->> entries (filter #(= :stage-start (:entry %))) last :steps
+                         (filter #(contains? view %))))
+         view     (reduce #(assoc-in %1 [%2 :status] :running) view current)
          wt       (:worktree header)]
      (cond-> {:steps view
+              :redirect-trail (redirect-trail entries steps)
               :state (cond (= :success (:status terminal)) :success
                            terminal :failed
                            (= :running lock-state) :running

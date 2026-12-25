@@ -280,7 +280,7 @@
 
 (defn- problem-line [p] (str "  " (pr-str p)))
 
-(defn- agent-error
+(defn- stderr-summary
   "Calculate what an agent said on stderr: colour codes removed, at most 300
   characters, nil when it said nothing."
   [err]
@@ -306,7 +306,7 @@
                     :stderr (str "Error: " where " failed: " (name (:process last-step))
                                  (some->> (:reason last-step) name (str ", "))
                                  (if-let [code (:exit-code last-step)]
-                                   (str " (agent exit code " code ")" (some->> (agent-error (:err last-step)) (str ": ")))
+                                   (str " (agent exit code " code ")" (some->> (stderr-summary (:err last-step)) (str ": ")))
                                    (str " (" (:err last-step) ")"))
                                  trailer)}
       :review-failed {:exit-code exit-review-failed

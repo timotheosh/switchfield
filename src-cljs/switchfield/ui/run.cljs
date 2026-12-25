@@ -99,6 +99,35 @@
                   (swap! state/app assoc :spec-prompt {:pipeline pipeline :restart? restart? :error error :specs specs}))))
        (.catch state/fail!))))
 
+(defn lights
+  "Three green lights that chase each other while a step is running."
+  []
+  [:span.lights {:role "img" :aria-label "running"} [:i] [:i] [:i]])
+
+(defn- finding-view [f]
+  (if (and (map? f) (:problem f))
+    [:div.finding
+     [:b (:problem f)]
+     (for [k [:evidence :justification :required-outcome] :when (get f k)]
+       ^{:key k} [:div [:span.muted (str (name k) ": ")] (get f k)])]
+    [:pre.finding (pr-str f)]))
+
+(defn- redirects-panel
+  "Every redirect of the run, and the findings behind the last one."
+  [trail]
+  (when (seq trail)
+    (let [{:keys [from-name to-name findings]} (last trail)]
+      [:div.redirects
+       [:div.muted (str "Redirects: " (count trail))]
+       [:ul
+        (for [[k {:keys [from-name to-name] n :count}] (map-indexed vector trail)]
+          ^{:key k} [:li (str from-name " ↩ " to-name " (redirect " n ")")])]
+       [:details
+        [:summary (str "Findings from the last redirect (" from-name " → " to-name ")")]
+        (if (seq findings)
+          (for [[k f] (map-indexed vector findings)] ^{:key k} [finding-view f])
+          [:div.muted "No findings were recorded for it."])]])))
+
 (defn controls
   "Run (hidden while a run is unfinished: the CLI would resume it anyway),
   Resume and Restart; Run and Resume are disabled on a running or stale lock."
@@ -126,10 +155,18 @@
      (when (:overlay-stale? rv)
        [:div.muted "The pipeline changed since this run; step statuses are hidden."])
      (when rv
-       [:div.runsum {:class (name (:state rv))} (str "Run of " (name hp) ": " (name (:state rv))
-                        (when (:exit-status rv) (str ", " (get exit-text (:exit-status rv) (name (:exit-status rv)))))
-                        (when (:resumed? rv) " (resumed)")
-                        (when (:worktree? rv) (str " in worktree " (:worktree-path rv))))])]))
+       (let [steps   (get-in view [:merged :pipelines hp :steps] [])
+             running (for [[i s] (map-indexed vector (:steps rv)) :when (= :running (:status s))]
+                       (model/step-name steps i))]
+         [:<>
+          [:div.runsum {:class (name (:state rv))}
+           (when (seq running) [lights])
+           (str (when (seq running) " ") "Run of " (name hp) ": " (name (:state rv))
+                (when (seq running) (str " " (str/join ", " running)))
+                (when (:exit-status rv) (str ", " (get exit-text (:exit-status rv) (name (:exit-status rv)))))
+                (when (:resumed? rv) " (resumed)")
+                (when (:worktree? rv) (str " in worktree " (:worktree-path rv))))]
+          [redirects-panel (:redirect-trail rv)]]))]))
 
 (defn log-pane []
   (when-let [{:keys [path text error]} (:log @state/app)]

@@ -3,6 +3,7 @@
             [reagent.core :as r]
             [selfdidactic.ui.model :as model]
             [switchfield.ui.dropdown :as dropdown]
+            [switchfield.ui.run :as run]
             [switchfield.ui.state :as state]))
 
 (defonce dragging (r/atom nil))
@@ -33,11 +34,24 @@
 (def ^:private status-icon
   {:pending "○" :ok "✓" :violations "⚠" :failed "✗" :redirected "↩"})
 
-(defn- run-badge [{:keys [status attempts redirects violations log]}]
-  [:div.run {:class (name status)}
-   [:span {:aria-hidden true} (status-icon status)] " " (name status)
-   [:span.muted (str " · attempts " attempts " · redirects " redirects " · violations " (count violations))]
-   (when log [:span " " [:button {:on-click #(state/show-log! log)} "log"]])])
+(defonce ^:private open-why (r/atom #{})) ; indexes of the steps whose violations are explained
+
+(defn- run-badge [i {:keys [status attempts redirects violations log]}]
+  (let [n (count violations) open? (contains? @open-why i)]
+    [:<>
+     [:div.run {:class (name status)}
+      (if (= :running status) [run/lights] [:span {:aria-hidden true} (status-icon status)])
+      " " (name status)
+      [:span.muted (str " · attempts " attempts " · redirects " redirects " · ")]
+      (if (pos? n)
+        [:button.linkish {:aria-expanded open? :title "Why were these flagged?"
+                          :on-click #(swap! open-why (if open? disj conj) i)}
+         (str "violations " n)]
+        [:span.muted "violations 0"])
+      (when log [:span " " [:button {:on-click #(state/show-log! log)} "log"]])]
+     (when (and open? (pos? n))
+       [:ul.why
+        (for [[k v] (map-indexed vector violations)] ^{:key k} [:li (model/violation-text v)])])]))
 
 (defn- node [{:keys [editable? ops]} steps i problems back rs]
   (let [step (nth steps i)
@@ -56,7 +70,7 @@
                        :on-drag-end #(reset! dragging nil)} "⠿ "])
       [:b (str "#" i " ")] (step-label step)
       (when back [:span.back (str " ↩ back to #" back)])]
-     (when rs [run-badge rs])
+     (when rs [run-badge i rs])
      (for [[k pr] (map-indexed vector problems)]
        ^{:key k} [:div.problem (pr-str (dissoc pr :root))])
      (when editable?
