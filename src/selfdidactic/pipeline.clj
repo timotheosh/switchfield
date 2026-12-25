@@ -206,8 +206,8 @@
                "jurisdiction:\n"
                (str/join "\n" (map #(str "- " (pr-str %)) violations))
                "\n\nYou may write only under: " (str/join ", " (map pr-str writes))
-               ". Nothing else is allowed, including git operations and "
-               ".switchfield/. If the work needs a change outside your "
+               ". Nothing else is allowed, including git operations, "
+               ".switchfield/ and any file outside your working directory. If the work needs a change outside your "
                "jurisdiction, do not make it; end your output with an ```edn "
                "block containing {:needs-outside-jurisdiction [{:path \"..\" "
                ":problem \"..\" :evidence \"..\"}]}."))
@@ -227,13 +227,31 @@
                               findings))))]
     (not-empty (str/join "\n\n" (remove nil? [rolled-back redirected feedback])))))
 
+(defn jurisdiction-text
+  "Calculate the prompt section that says where an agent may write: only under
+  `writes` (nothing when empty) in its working directory `work-dir` (nil when
+  not known yet)."
+  [work-dir writes]
+  (str "## Where you may write\n\n"
+       (when work-dir (str "Your working directory is " work-dir ". "))
+       (if (seq writes)
+         (str "You may create or change files only under: "
+              (str/join ", " (map #(str "`" % "`") writes)) " (relative to it). ")
+         "You may not create or change any file in this step. ")
+       "Everything else is off limits: other paths, `.switchfield/`, any git command "
+       "that changes state (commit, stage, reset, switch branches), and any "
+       "location outside your working directory, such as the main checkout of this "
+       "repository. Reading is always fine, including git log, diff and status. A change outside your jurisdiction is undone and "
+       "you are asked to try again."))
+
 (defn compose-prompt
   "Calculate the prompt text for one step attempt."
-  [{:keys [prompt-text spec context]}]
+  [{:keys [prompt-text spec context work-dir writes]}]
   (str/join "\n\n"
             (remove nil? [prompt-text
                           (str "## Specification (" (:path spec) ")\n\n"
                                (:contents spec))
+                          (jurisdiction-text work-dir writes)
                           (render-context context)])))
 
 (defn agent-harness
@@ -250,14 +268,15 @@
 (defn step-command
   "Calculate {:command {:argv :stdin}} for a step, or {:problem ...} when the
   plugin rejects it (e.g. skills opencode cannot take). Never throws."
-  [{:keys [config timetable prompt-texts spec]} i step context]
+  [{:keys [config timetable prompt-texts spec work-dir]} i step context]
   (let [agent   (get-in timetable [:agents (:agent step)])
         harness (agent-harness agent (get-in timetable [:harnesses (:harness agent)]))
         text    (get-in prompt-texts [(:prompt agent) :text])]
     (try
       {:command (plugins/step-command!
                  config harness (:agent step) agent
-                 (compose-prompt {:prompt-text text :spec spec :context context}))}
+                 (compose-prompt {:prompt-text text :spec spec :context context
+                                  :work-dir work-dir :writes (:writes agent)}))}
       (catch clojure.lang.ExceptionInfo e
         {:problem {:problem :command :step i :message (str (:agent step) " on harness "
                                                            (:harness agent) ": " (.getMessage e))}}))))
@@ -555,10 +574,11 @@
                (when agent (output-violations agent parsed)))))
 
 (def stop-kinds
-  "Violations that end the run instead of rolling the step back: they happen
-  outside the agent's worktree, where a rollback could destroy your own work
-  (the main checkout) or is meaningless (the shared git directory)."
-  #{:main-checkout-modified :git-dir-modified})
+  "Violations that end the run instead of rolling the step back: a change to
+  the shared git directory, where a rollback is meaningless. A change to the
+  main checkout is rolled back like any other, the exact paths only, after
+  saving what was removed."
+  #{:git-dir-modified})
 
 (defn stop-violation? [v] (contains? stop-kinds (:violation v)))
 

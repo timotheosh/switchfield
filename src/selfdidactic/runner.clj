@@ -235,6 +235,16 @@
     (spit f text)
     (str f)))
 
+(defn- save-main-rollback!
+  "Keep the patch of what is about to be removed from the main checkout, under
+  the branch's logs/ directory, in case it was not the agent's own change: the
+  rollback then never destroys work. Its path."
+  [dir log-id n patch]
+  (let [f (io/file dir "logs" log-id (str "main-checkout-attempt-" n ".patch"))]
+    (io/make-parents f)
+    (spit f patch)
+    (str f)))
+
 (defn- prepare-member!
   "Build a member's command and write its agent profile. This happens before
   the baseline snapshot, so the profile is not mistaken for a change. A command
@@ -309,9 +319,10 @@
         tree-changes (fn [k] (when worktree?
                                (git/changed-paths root {:tree (k wbefore)} {:tree (k wafter)})))
         state-changed (tree-changes :state)
+        main-changed  (tree-changes :main)
         watcher (pipeline/watcher-violations
                  {:state-changed state-changed
-                  :main-changed (tree-changes :main)
+                  :main-changed main-changed
                   :git-dir-before gbefore :git-dir-after gafter})
         judged  (mapv (fn [{:keys [agent artifact]} run]
                         (let [parsed (pipeline/parse-agent-output (:out run))]
@@ -332,7 +343,10 @@
         _ (when retryable?
             (git/restore! work-dir before after)
             (when (seq state-changed)
-              (git/restore-tree! root (:state wbefore) (:state wafter))))
+              (git/restore-tree! root (:state wbefore) (:state wafter)))
+            (when (seq main-changed)
+              (save-main-rollback! dir log-id n (git/diff-trees root (:main wbefore) (:main wafter)))
+              (git/restore-tree! root (:main wbefore) (:main wafter))))
         recreated (ensure-dirs! work-dir writes)
         trees   {:before (git/dir-trees work-dir before writes)
                  :after  (git/dir-trees work-dir after writes)}
