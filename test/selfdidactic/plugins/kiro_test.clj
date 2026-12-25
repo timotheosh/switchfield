@@ -1,12 +1,14 @@
 (ns selfdidactic.plugins.kiro-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [selfdidactic.plugins.events :as e]
             [selfdidactic.plugins.kiro :as sut]))
 
 (def harness
   {:command "kiro-cli"
    :model {:parameter "--model"}})
 
-(def base ["kiro-cli" "chat" "--no-interactive"])
+(def base ["kiro-cli" "chat" "--no-interactive" "--output-format" "stream-json"])
 
 (deftest build-command-test
   (testing "model maps to --model and the prompt is delivered on stdin"
@@ -57,3 +59,18 @@
 (deftest exit-reasons-test
   (is (= {1 :error 3 :mcp-startup-failed 4 :agent-not-found 143 :interrupted}
          sut/exit-reasons)))
+
+(deftest translates-a-real-run
+  (let [evs (e/events sut/translate (slurp "test/fixtures/events/kiro.jsonl"))]
+    (is (not-any? #(= :raw (:kind %)) evs))
+    (is (some #(= :thought (:kind %)) evs))
+    (is (some #(= :tool-call (:kind %)) evs))
+    (is (str/includes? (e/reply evs) "33"))))
+
+(deftest translate-edges
+  (let [update (fn [m] (sut/translate {:type "sessionUpdate" :data {:update m}}))]
+    (is (= [{:kind :tool-result :id "i" :output "no" :error? true}]
+           (update {:sessionUpdate "tool_call_update" :toolCallId "i" :status "failed" :rawOutput "no"})))
+    (is (= [] (update {:sessionUpdate "tool_call_update" :status "in_progress"})))
+    (is (nil? (update {:sessionUpdate "new"}))))
+  (is (nil? (sut/translate {:type "new"}))))

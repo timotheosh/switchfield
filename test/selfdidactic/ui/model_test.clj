@@ -35,6 +35,55 @@
       (is (= :running (:state (m/run-view [header] steps))))
       (is (= :interrupted (:state (m/run-view [header] steps :stale)))))))
 
+(deftest step-logs-of-the-latest-run
+  (let [sl (fn [i o] {:entry :step-log :step i :plugin nil :out o :err (str o ".err")})]
+    (testing "latest attempt wins"
+      (is (= {0 {:out "b" :err "b.err"} 1 {:out "c" :err "c.err"}}
+             (m/step-logs [header (sl 0 "a") (sl 1 "c") (sl 0 "b")]))))
+    (testing "a second header hides earlier logs"
+      (is (= {1 {:out "n" :err "n.err"}}
+             (m/step-logs [header (sl 0 "a") (sl 1 "c") header (sl 1 "n")]))))
+    (is (= {} (m/step-logs nil)))))
+
+(deftest live-step-choice
+  (let [s (fn [status & [n]] {:status status :attempts (or n 0)})]
+    (is (= 0 (m/live-step [(s :ok 1) (s :running)] 0)) "the selection wins")
+    (is (= 1 (m/live-step [(s :ok 1) (s :running) (s :running)] nil)) "first running")
+    (is (= 1 (m/live-step [(s :ok 1) (s :failed 1) (s :pending)] nil)) "last that has run")
+    (is (nil? (m/live-step [(s :pending) (s :ok)] nil)) "skipped stages have not run here")
+    (is (nil? (m/live-step nil nil)))))
+
+(deftest starting-status
+  (let [run      {:file "r1" :entries [1 2] :lock {:state :none}}
+        starting {:mark (m/run-mark run) :until 100}]
+    (is (m/still-starting? starting run 0))
+    (is (not (m/still-starting? starting run 100)) "the window expired")
+    (is (not (m/still-starting? starting (assoc run :lock {:state :running}) 0)))
+    (is (not (m/still-starting? starting (assoc run :file "r2") 0)) "finished unseen: new record")
+    (is (not (m/still-starting? starting (assoc run :entries [1 2 3]) 0)) "finished unseen: resumed record")
+    (let [exited (assoc run :child {:exit 2})]
+      (is (m/still-starting? starting exited 0) "before the POST returns, an exit is the previous child's")
+      (is (not (m/still-starting? (assoc starting :posted? true) exited 0))))))
+
+(deftest output-placeholder-text
+  (is (= "Waiting for output…" (m/output-placeholder nil nil false false)))
+  (is (= "Waiting for output…" (m/output-placeholder 0 {:out "a"} true true)))
+  (is (= "loading…" (m/output-placeholder 0 {:out "a"} false false)))
+  (is (= "No output." (m/output-placeholder 0 {:out "a"} false true)))
+  (is (= "This step has no live output." (m/output-placeholder 0 nil false false))))
+
+(deftest failed-attempt-of-a-step
+  (let [a (fn [step m] (merge {:entry :attempt :step step :process :ok :violations []} m))]
+    (is (nil? (m/failed-attempt [header (a 0 {})] 0)))
+    (is (= {:process :crashed :reason :error :err "bad" :violations []}
+           (m/failed-attempt [header (a 0 {:process :crashed :reason :error :err "bad" :out "x"})] 0)))
+    (is (= [{:violation :no-work}]
+           (:violations (m/failed-attempt [header (a 0 {:violations [{:violation :no-work}]})] 0))))
+    (is (some? (m/failed-attempt [header (a 0 {:step-status :step-failed})] 0)))
+    (testing "only the latest attempt of the latest generation counts"
+      (is (nil? (m/failed-attempt [header (a 0 {:process :crashed}) (a 0 {})] 0)))
+      (is (nil? (m/failed-attempt [header (a 0 {:process :crashed}) header] 0))))))
+
 (deftest unfinished
   (let [rec (fn [& es] {:entries (vec es)})]
     (is (m/unfinished? (rec header {:entry :terminal :status :violations}) :none))

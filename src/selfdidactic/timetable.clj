@@ -29,7 +29,7 @@
   "Default harnesses, one per plugin. They are the base every timetable merges
   onto and are read-only in the UI; define another harness for other options."
   {:harnesses
-   {:hermes   {:command "hermes"   :model {:parameter "--model"} :skill {:parameter "--skill" :plural true}}
+   {:hermes   {:command "hermes"   :model {:parameter "--model"} :skill {:parameter "--skills" :plural true}}
     :opencode {:command "opencode" :model {:parameter "-m"} :extra-params ["--auto"]}
     :kiro     {:command "kiro-cli" :model {:parameter "--model"}
                :extra-params ["--trust-tools=fs_read,fs_write"]}}})

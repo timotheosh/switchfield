@@ -86,10 +86,15 @@ agent in the pipeline into the checkout without running it. =--existing overwrit
 
 The agent's working directory is the run's git worktree (see [[file:../../README.org#run-worktrees][Run worktrees]]), or the project root with =--no-worktree=.
 
-The command is =kiro-cli chat --no-interactive [--model m] [extra-params]=.
+The command is =kiro-cli chat --no-interactive --output-format stream-json
+[--model m] [extra-params]=.
 The prompt goes on *stdin*, so a long prompt never hits the argument-length
-limit and a prompt that starts with =-= can't be mistaken for a flag. Kiro's
-stdout contains ANSI escape codes.
+limit and a prompt that starts with =-= can't be mistaken for a flag.
+
+** Live output
+The [[file:../../README.org#live-view][live view]] shows messages, thoughts,
+tool calls and tool results while Kiro runs, in small chunks. Thoughts appear
+when the model sends them; no extra flag is used.
 
 ** Permissions
 :PROPERTIES:

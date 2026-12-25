@@ -1,5 +1,6 @@
 (ns selfdidactic.runner-test
-  (:require [clojure.edn :as edn]
+  (:require [clojure.data.json :as json]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
@@ -58,7 +59,7 @@
     (is (= :success (:status r)))
     (is (= "new\n" (slurp (io/file (:root env) "src/new.clj"))))
     (testing "the record has a header, each stage's start and attempt, and a terminal entry, in order"
-      (is (= [:header :stage-start :attempt :terminal] (map :entry (entries r))))
+      (is (= [:header :stage-start :step-log :attempt :terminal] (map :entry (entries r))))
       (is (= {:pipeline :dev :spec-path "s.md"} (select-keys (first (entries r)) [:pipeline :spec-path]))))
     (testing "the agent got the prompt and spec on stdin"
       (is (str/starts-with? (:stdin (first (attempts r))) "PROMPT\n\n## Specification (s.md)\n\nSPEC\n\n"))
@@ -146,7 +147,7 @@
                 [step-impl])]
     (is (= :violations (:status r)))
     (is (not (.exists (io/file (:dir env) "runs/zzz.edn"))))
-    (is (= [:header :stage-start :attempt :terminal] (map :entry (entries r))))
+    (is (= [:header :stage-start :step-log :attempt :terminal] (map :entry (entries r))))
     (is (= [".switchfield/main/runs/zzz.edn"] (map :path (:violations (first (attempts r))))))))
 
 (deftest expected-output-is-checked
@@ -426,7 +427,7 @@
     (is (= [".switchfield/main/runs/zzz.edn"] (map :path (:violations (first (attempts r))))))
     (is (not (.exists (io/file (:dir env) "runs/zzz.edn"))))
     (testing "the record survived the rollback"
-      (is (= [:header :stage-start :attempt :terminal] (map :entry (entries r)))))))
+      (is (= [:header :stage-start :step-log :attempt :terminal] (map :entry (entries r)))))))
 
 (deftest a-write-to-the-main-checkout-is-rolled-back-and-retried
   (testing "the agent is told, and succeeds on the retry"
@@ -611,8 +612,8 @@
         (is (= {:exit-code 1} (:verdict (second (attempts r)))))
         (is (some #(= {:entry :redirect :from 1 :to 0 :count 1 :findings [{:exit-code 1}]} %) (entries r)))
         (testing "each stage is recorded when it starts, before its attempts"
-          (is (= [:header :stage-start :attempt :stage-start :attempt :redirect
-                  :stage-start :attempt :stage-start :attempt :terminal]
+          (is (= [:header :stage-start :step-log :attempt :stage-start :step-log :attempt :redirect
+                  :stage-start :step-log :attempt :stage-start :step-log :attempt :terminal]
                  (map :entry (entries r))))
           (is (= [[0] [1] [0] [1]] (map :steps (filter #(= :stage-start (:entry %)) (entries r))))))))
     (testing "the redirected agent is told the verdict"
@@ -664,6 +665,104 @@
     (is (= :success (:status r)))
     (is (empty? (:violations e)))
     (is (= "hi\n" (slurp (:log e))) "the log survives")))
+
+;; -- Structured events -----------------------------------------------------
+
+(def events-config {:config {:plugin "fake-events"}})
+
+(defn- echo-lines
+  "A script that prints each event as a JSON line."
+  [& events]
+  (str "cat >/dev/null; "
+       (str/join "; " (map #(str "printf '%s\\n' '" (json/write-str %) "'") events))))
+
+(def finding-reply
+  (str "```edn\n{:findings [{:problem \"p\" :evidence \"e\" :justification \"j\" "
+       ":required-outcome \"o\"}]}\n```"))
+
+(defn- run-events!
+  [env script & {:as agent}]
+  (run-it! env {:impl (apply script-agent script (mapcat identity agent))} [step-impl] events-config))
+
+(deftest reply-comes-from-events
+  (let [r (run-events! (setup!) (echo-lines {:type "text" :text finding-reply}) :expects :findings)
+        a (first (attempts r))]
+    (is (= :success (:status r)))
+    (is (= finding-reply (:out a)))
+    (is (empty? (:violations a)))))
+
+(deftest record-names-the-live-files
+  (let [line {:type "text" :text "hi"}
+        r    (run-events! (setup!) (echo-lines line))
+        es   (entries r)
+        log  (first (filter #(= :step-log (:entry %)) es))]
+    (is (= [:header :stage-start :step-log :attempt :terminal] (map :entry es)))
+    (is (= {:step 0 :plugin "fake-events"} (select-keys log [:step :plugin])))
+    (is (= (str (json/write-str line) "\n") (slurp (:out log))))
+    (is (str/ends-with? (:err log) ".err"))))
+
+(deftest unreadable-answer-fails-a-step-that-needs-it
+  (let [r (run-events! (setup!) (echo-lines {:type "new"}) :expects :findings)
+        a (first (attempts r))]
+    (is (= :step-failed (:status r)))
+    (is (= 1 (count (attempts r))))
+    (is (= :harness-error (:process a)))
+    (is (empty? (:violations a)))
+    (is (re-find #"step-0\.\d+\.out" (:err a)))))
+
+(deftest unreadable-answer-fails-a-redirect-step
+  (let [r (run-it! (setup!) {:impl (script-agent (echo-lines {:type "new"}))}
+                   [step-impl {:agent :impl :redirect {:agent :impl}}] events-config)
+        a (last (attempts r))]
+    (is (= :step-failed (:status r)))
+    (is (= 1 (:step r)))
+    (is (= :harness-error (:process a)))))
+
+(deftest empty-answer-in-a-known-format-is-retried-as-malformed
+  (let [r (run-events! (setup!) (echo-lines {:type "error" :text "no text"}) :expects :findings)]
+    (is (= :violations (:status r)))
+    (is (< 1 (count (attempts r))))
+    (is (every? #(= :ok (:process %)) (attempts r)))
+    (is (= [:malformed-output] (kinds r)))))
+
+(deftest empty-answer-fails-a-redirect-step-without-expects
+  (let [r (run-it! (setup!) {:impl (script-agent (echo-lines {:type "error" :text "no text"}))}
+                   [step-impl {:agent :impl :redirect {:agent :impl}}] events-config)]
+    (is (= :harness-error (:process (last (attempts r)))))))
+
+(deftest in-place-runs-keep-their-logs-ignored
+  (let [env (setup!)
+        r   (run-it! env {:impl (script-agent "cat >/dev/null; echo new > src/new.clj")} [step-impl])]
+    (is (= :success (:status r)))
+    (is (= ["worktrees/" "*/lock" "*/db/" "*/logs/"]
+           (str/split-lines (slurp (io/file (:root env) ".switchfield/.gitignore")))))
+    (is (= ["src/new.clj"] (:changed (first (attempts r)))))))
+
+(deftest non-string-error-text-does-not-crash-the-run
+  (let [r (run-events! (setup!) (str (echo-lines {:type "error" :text {:code "bad key"}}) "; exit 1"))]
+    (is (= :step-failed (:status r)))
+    (is (str/includes? (:err (first (attempts r))) "bad key"))))
+
+(deftest the-unreadable-note-leads-err
+  (let [r (run-events! (setup!) (str (echo-lines {:type "new"}) "; echo noise >&2") :expects :findings)]
+    (is (str/starts-with? (:err (first (attempts r))) "No reply could be read"))))
+
+(deftest unreadable-answer-is-tolerated-elsewhere
+  (is (= :success (:status (run-events! (setup!) (echo-lines {:type "new"}))))))
+
+(deftest crash-keeps-the-error-event
+  (let [r (run-events! (setup!) (str (echo-lines {:type "error" :text "bad key"}) "; exit 1"))]
+    (is (= :step-failed (:status r)))
+    (is (str/includes? (:err (first (attempts r))) "bad key"))))
+
+(deftest unwritable-log-does-not-fail
+  (let [env (setup!)
+        _   (spit (io/file (:dir env) "logs") "in the way")
+        r   (run-events! env (echo-lines {:type "text" :text "hi"}))
+        a   (first (attempts r))]
+    (is (= :success (:status r)))
+    (is (= "hi" (:out a)))
+    (is (:log-failed a))))
 
 ;; -- Concurrent steps ------------------------------------------------------
 

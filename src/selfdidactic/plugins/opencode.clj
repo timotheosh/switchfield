@@ -25,10 +25,25 @@
   [harness agent prompt]
   (when-not (and (string? prompt) (seq prompt))
     (throw (ex-info "Run requires a non-empty prompt" {:prompt prompt})))
-  {:argv (vec (concat [(:command harness) "run"]
+  {:argv (vec (concat [(:command harness) "run" "--format" "json" "--thinking"]
                       (flags/flag-args (:model harness) (:model agent))
                       (:extra-params harness)))
    :stdin prompt})
+
+(defn translate
+  "Calculate the common events for one parsed `--format json` line; nil when
+  the line type is unknown."
+  [{:keys [type part error]}]
+  (case type
+    ("step_start" "step_finish") []
+    "text" [{:kind :message :text (str (:text part) "\n")}]
+    "reasoning" [{:kind :thought :text (str (:text part) "\n")}]
+    "tool_use" (let [{:keys [id tool] {:keys [input output status] :as state} :state} part]
+                 [{:kind :tool-call :id id :name tool :input input}
+                  {:kind :tool-result :id id :output (or output (:error state)) :error? (= "error" status)}])
+    "error" [{:kind :error
+              :text (if (string? error) error (json/write-str error :escape-slash false))}]
+    nil))
 
 (defn- skill-permissions
   "Calculate the profile's permission rules: only the agent's skills are

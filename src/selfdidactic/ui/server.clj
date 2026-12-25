@@ -5,6 +5,8 @@
             [clojure.string :as str]
             [selfdidactic.git :as git]
             [selfdidactic.pipeline :as pipeline]
+            [selfdidactic.plugins :as plugins]
+            [selfdidactic.plugins.events :as events]
             [selfdidactic.ui.drafts :as drafts]
             [selfdidactic.ui.model :as model]
             [selfdidactic.ui.item-files :as item-files]
@@ -38,7 +40,7 @@
   [method path query body]
   (cond
     (and (= "POST" method) (not (map? body))) :body-not-a-map
-    (and (#{"GET /api/log" "GET /api/file" "GET /api/spec"} (str method " " path)) (nil? query)) :missing-path
+    (and (#{"GET /api/log" "GET /api/events" "GET /api/file" "GET /api/spec"} (str method " " path)) (nil? query)) :missing-path
     (not= "POST" method) nil
     (and (#{"/api/apply" "/api/preview"} path)
          (not (and (sequential? (:ops body)) (every? #(and (map? %) (op-kinds (:op %))) (:ops body)))))
@@ -54,6 +56,35 @@
   [{:keys [^Process process log] child-dir :dir} dir]
   (when (and process (= child-dir dir) (not (.isAlive process)) (not (zero? (.exitValue process))))
     {:exit (.exitValue process) :log log}))
+
+(def ^:private event-text-limit 20000)
+
+(defn- cut
+  "v as a string of at most the limit. Parsed keys may not print as readable
+  EDN, so anything else travels printed, inside a string."
+  [v]
+  (let [s (if (string? v) v (pr-str v))]
+    (subs s 0 (min event-text-limit (count s)))))
+
+(defn- cut-event [event]
+  (reduce #(cond-> %1 (some? (%1 %2)) (update %2 cut)) event [:text :output :input]))
+
+(defn- live-events
+  "The new events of the step log at path. The plugin comes from the record entry
+  naming the path, never from the client."
+  [dir offset path]
+  (if-let [[entry & later] (seq (drop-while #(not (and (= :step-log (:entry %))
+                                                      (#{(:out %) (:err %)} path)))
+                                            (:entries (runs/latest-record dir))))]
+    (let [done?     (or (some #(and (= :attempt (:entry %)) (= (:step entry) (:step %))) later)
+                        (not= :running (:state (runs/lock-state dir))))
+          chunk     (runs/read-chunk dir path offset done?)
+          translate (when (and (= path (:out entry)) (:plugin entry))
+                      ;; a plugin that no longer loads still leaves the raw lines
+                      (try (plugins/translator entry) (catch Exception _ nil)))]
+      (reply 200 {:events (mapv cut-event (events/events translate (:text chunk)))
+                  :offset (:offset chunk)}))
+    (reply 404 {:error :not-found})))
 
 (defn- route
   "{:status :body} for a request. The branch is read from git on every request.
@@ -132,6 +163,16 @@
              (catch clojure.lang.ExceptionInfo e
                (if (= :forbidden (:kind (ex-data e))) (reply 403 {:error :forbidden}) (throw e)))
              (catch java.io.FileNotFoundException _ (reply 404 {:error :not-found})))
+
+        ["GET" "/api/events"] ; query: <offset>:<path>
+        (let [[offset path] (str/split query #":" 2)
+              offset        (parse-long offset)]
+          (if (and offset (not (neg? offset)) path)
+            (try (live-events dir offset path)
+                 (catch clojure.lang.ExceptionInfo e
+                   (if (= :forbidden (:kind (ex-data e))) (reply 403 {:error :forbidden}) (throw e)))
+                 (catch java.io.FileNotFoundException _ (reply 404 {:error :not-found})))
+            (reply 400 {:error :bad-offset})))
 
         (reply 404 {:error :not-found})))))
 

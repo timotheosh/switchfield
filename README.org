@@ -330,6 +330,15 @@ apply after earlier repairs. Existing group-level resume, replay and restart
 behavior is unchanged; feedback is restored with the execution checkpoint.
 
 *** Verdicts and redirects
+Set =:expects :findings= on every reviewing agent. An agent's answer is read
+from the events its harness prints (see [[#live-view][Live view]]), and output
+lines the plugin does not understand are not part of the answer. When no answer
+at all can be read, a step with =:redirect= or an agent with =:expects= fails
+(exit 3) and the message names the kept output file. When only /part/ of the
+output is unreadable, the findings block can be missing from what was read: a
+step with only =:redirect= then sees no findings and passes, while
+=:expects :findings= rejects the missing block and retries the agent.
+
 A step can send the run back to an earlier agent:
 
 #+begin_src clojure
@@ -537,7 +546,7 @@ record; it is never switchfield's exit code.
 
 *** Harness exit codes
 A crashed step is named by its harness's exit codes. Each plugin supplies
-defaults (hermes: 1 =:no-output=, 2 =:failed=, 130 =:interrupted=; opencode:
+defaults (hermes: 1 =:failed=, 130 =:interrupted=; opencode:
 1 =:error=, 130 =:interrupted=, 137 =:killed=; kiro: 1 =:error=,
 3 =:mcp-startup-failed=, 4 =:agent-not-found=, 143 =:interrupted=), and a
 harness may extend or override them in the timetable:
@@ -693,6 +702,34 @@ stages and any uncommitted or untracked changes there. Gitignored files are
 left alone; run history, run records and logs are kept; refs, HEAD and the
 index are not touched, nor (for a worktree run) is the main checkout. For an in-place run,
 =.switchfield/= fragments edited since the run began are reverted too.
+
+A click on *Run*, *Resume* or *Restart* shows *Starting…* and disables those
+buttons until the run appears, the server refuses it, the started process
+exits, or 60 seconds pass.
+
+*** Live view
+:PROPERTIES:
+:CUSTOM_ID: live-view
+:END:
+When a run starts (or the page is opened during one), the Pipelines tab shows
+the live view: the pipeline's steps in a sidebar, and beside them the output of
+the running step. Choose another step in the sidebar to read its output. The
+view stays after the run ends; *Close* returns to the pipeline, and
+*Live view* reopens it while a run is going.
+
+Agent steps show what the harness reports as it arrives: messages as text, and
+thoughts, tool calls, tool results and the final reply as entries you can
+expand. Which of these appear, and how finely, depends on the harness and model
+(see each plugin's page). A line the plugin does not understand is shown as it
+is, as is the output of a command step. A step's stderr appears below once the
+step has finished. The view follows the end of the output until you scroll up
+(or clear *follow*). It keeps the last 500 entries, cuts each entry at 20,000
+characters and shows the last 20,000 characters of stderr.
+
+Each attempt's full output is kept in
+=.switchfield/<branch>/logs/<run-id>/step-<n>.<interval>.out= and =.err=,
+whether or not the UI is open. If these files cannot be created the step still
+runs, with a warning and no live view.
 
 *** Edit lock
 While a live process holds the branch's lock, editing is disabled /in the UI

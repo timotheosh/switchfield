@@ -10,6 +10,7 @@
             [selfdidactic.harness :as harness]
             [selfdidactic.pipeline :as pipeline]
             [selfdidactic.plugins :as plugins]
+            [selfdidactic.plugins.events :as events]
             [selfdidactic.plugins.flags :as flags]
             [selfdidactic.progress :as progress]
             [selfdidactic.state :as state])
@@ -269,18 +270,57 @@
                            (catch IOException e
                              (str "Cannot write agent profile: " (.getMessage e))))))}))
 
+(defn- read-reply
+  "Calculate a run whose :out is the reply in the harness's events and whose
+  :err also holds its error events. Output with no readable reply is
+  :unreadable?; a step that needs the answer then fails, so a review can never
+  pass as having no findings because the harness's format changed. When every
+  line was understood, an :expects step is left to judge the empty reply."
+  [translate {:keys [process out err log-failed] :as run} out-file expects? redirect?]
+  (let [evs        (events/events translate out)
+        reply      (events/reply evs)
+        unreadable (when (and (= :ok process) (not (str/blank? out)) (nil? reply)
+                              (or (not expects?) (some #(= :raw (:kind %)) evs)))
+                     (str "No reply could be read from the harness output"
+                          (when-not log-failed (str " in " out-file))))
+        ;; Without a kept file, :err is the only place left for the raw output.
+        lost       (when (and unreadable log-failed) out)
+        ;; The note goes first: the cli shows only the start of :err.
+        notes      (concat [unreadable err]
+                           (keep #(when (= :error (:kind %)) (str (:text %))) evs)
+                           [lost])]
+    (cond-> (assoc run
+                   :out (or reply "")
+                   :err (str/join "\n" (remove str/blank? notes)))
+      unreadable (assoc :unreadable? true)
+      (and unreadable (or expects? redirect?)) (assoc :process :harness-error))))
+
 (defn- launch-member!
-  "Run a prepared member's process in work-dir; its outcome."
-  [{:keys [work-dir config]} {:keys [step agent harness command launch-error capture]}]
+  "Run a prepared member's process in work-dir, keeping its output in the
+  member's log files; its outcome, with :out read from the harness's events."
+  [{:keys [work-dir config]} {:keys [step agent harness command launch-error capture
+                                     translate out-file err-file]}]
   (if launch-error
     {:process :harness-error :exit-code nil :out "" :err launch-error}
-    (harness/start (:argv command) work-dir
-                   {:stdin (:stdin command)
-                    :env {"GIT_DIR" "/nonexistent"}
-                    :merge-err? (= :both capture)
-                    :exit-reasons (when harness (plugins/exit-reasons config harness))
-                    :timeout-ms (or (:timeout-ms step) (:timeout-ms agent)
-                                    pipeline/default-timeout-ms)})))
+    (let [run (harness/start (:argv command) work-dir
+                             {:stdin (:stdin command)
+                              :env {"GIT_DIR" "/nonexistent"}
+                              :merge-err? (= :both capture)
+                              :out-file out-file
+                              :err-file err-file
+                              :exit-reasons (when harness (plugins/exit-reasons config harness))
+                              :timeout-ms (or (:timeout-ms step) (:timeout-ms agent)
+                                              pipeline/default-timeout-ms)})
+          run (if translate
+                (read-reply translate run out-file
+                            (boolean (:expects agent)) (boolean (:redirect step)))
+                run)]
+      (when-let [why (:log-failed run)]
+        (log/warn "Cannot keep the step's output; no live view:" why))
+      (when (and (:unreadable? run) (= :ok (:process run)))
+        (log/warn "No reply could be read from the harness output"
+                  (if (:log-failed run) "" (str "in " out-file))))
+      run)))
 
 (defn- launch-all!
   "Run every member's process, together when there is more than one; their
@@ -302,11 +342,25 @@
   share one snapshot pair: a change cannot be attributed to one of them, so
   each is held to its own :writes and all are rolled back together. Returns
   the entries, in member order."
-  [{:keys [root dir store eid log-id work-dir eb writes worktree? timetable pipeline-name] :as ctx}
+  [{:keys [root dir store eid log-id work-dir eb writes worktree? timetable pipeline-name config]
+    :as ctx}
    members n contexts record]
   (let [intervals (mapv #(state/open-interval! store eid (first %)) members)
         contexts (mapv #(assoc %1 :findings (:findings %2)) contexts intervals)
-        plans   (mapv #(prepare-member! ctx %1 %2) members contexts)
+        plans   (mapv (fn [member context {:keys [interval]}]
+                        (let [{:keys [i step] :as plan} (prepare-member! ctx member context)
+                              base (io/file dir "logs" log-id (str "step-" i "." interval))
+                              agent? (not (pipeline/command-step? step))]
+                          (assoc plan
+                                 :plugin (when agent? (:plugin config))
+                                 :translate (when agent? (plugins/translator config))
+                                 :out-file (str base ".out")
+                                 :err-file (str base ".err"))))
+                      members contexts intervals)
+        ;; Before the watch snapshot, so the entries are not seen as a change.
+        _       (doseq [{:keys [i plugin out-file err-file]} plans]
+                  (append! record {:entry :step-log :step i :plugin plugin
+                                   :out out-file :err err-file}))
         watch   #(when worktree? (git/watch-snapshot root eb))
         before  (git/snapshot work-dir)
         wbefore (watch)
@@ -331,6 +385,9 @@
                                                         (not (.exists (io/file work-dir artifact))))
                                                artifact)
                            :violations (into (cond->> (pipeline/step-violations agent before after changed parsed)
+                                               ;; Nothing was read, so there is nothing to
+                                               ;; call malformed or to retry.
+                                               (:unreadable? run) (remove #(= :malformed-output (:violation %)))
                                                ;; An agent that crashed, timed out or never started
                                                ;; changed nothing because it failed: :no-work would
                                                ;; hide that failure behind a retry.
@@ -523,12 +580,13 @@
            generation]
     :as ctx}]
   (let [wt       (when worktree? (setup-worktree! ctx))
-        _        (when wt (ensure-state-gitignore! root))
         work-dir (if wt (:path wt) root)
         base     (when wt (base-head ctx work-dir))
         wt       (cond-> wt base (assoc :base base))
         ctx      (assoc ctx :work-dir work-dir :base-head base)
         _        (reconcile! ctx work-dir)
+        ;; After any restore, which could remove it, and before the baselines.
+        _        (ensure-state-gitignore! root)
         created  (ensure-dirs! work-dir writes)
         ctx      (assoc ctx :eid (begin-state! ctx (:tree (git/snapshot work-dir))))
         record   (io/file dir "runs" (str run-id ".edn"))

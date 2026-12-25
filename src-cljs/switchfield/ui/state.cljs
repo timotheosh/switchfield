@@ -1,5 +1,6 @@
 (ns switchfield.ui.state
   (:require [reagent.core :as r]
+            [selfdidactic.ui.model :as model]
             [switchfield.ui.api :as api]))
 
 (defonce app (r/atom {:view nil :pipeline nil :mode nil :draft nil :error nil :tab :pipelines}))
@@ -52,11 +53,40 @@
 (defn post-view! [path body]
   (-> (post! path body) (.then show!) (.catch fail!)))
 
+(def ^:private start-window-ms 60000)
+
+(defn- settle-start
+  "Drop :starting once the start has shown a result or its window has passed."
+  [{:keys [starting run] :as s} now]
+  (if (and starting (not (model/still-starting? starting run now)))
+    (dissoc s :starting)
+    s))
+
+(defn begin-start!
+  "Show \"Starting…\"; nil when a start is already showing."
+  []
+  (when-not (:starting @app)
+    (swap! app assoc :starting {:mark (model/run-mark (:run @app))
+                                :until (+ (js/Date.now) start-window-ms)})
+    ;; polls may be failing or slow, so the window also ends on its own
+    (js/setTimeout #(swap! app settle-start (js/Date.now)) start-window-ms)
+    true))
+
+(defn start-posted! []
+  (swap! app (fn [s] (cond-> s (:starting s) (assoc-in [:starting :posted?] true)))))
+
+(defn end-start! []
+  (swap! app dissoc :starting))
+
 (defn set-run!
   "Store the polled run record and refresh the lock (it drives editing disabled)."
   [{:keys [lock] :as run}]
-  (swap! app (fn [s] (cond-> (assoc s :run run :run-error nil)
-                       (and lock (:view s)) (assoc-in [:view :lock] lock)))))
+  (swap! app (fn [s] (let [started? (and (= :running (:state lock))
+                                         (not= :running (get-in s [:run :lock :state])))]
+                       (cond-> (assoc s :run run :run-error nil)
+                         (and lock (:view s)) (assoc-in [:view :lock] lock)
+                         started? (assoc :live {:open? true :follow? true})
+                         true (settle-start (js/Date.now)))))))
 
 (defn poll! []
   (-> (api/get! "/api/run") (.then set-run!)

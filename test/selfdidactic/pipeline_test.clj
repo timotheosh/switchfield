@@ -170,7 +170,7 @@
                  (assoc ctx :spec {:path "s" :contents (apply str (repeat 300000 "x"))}))))
     (is (contains? (problem-kinds
                     (-> ctx
-                        (assoc :config {:plugin "hermes"})
+                        (assoc :config {:plugin "fake-argv"})
                         (assoc-in [:timetable :agents :tw :harness] :oc)
                         (assoc-in [:timetable :agents :impl :harness] :oc)
                         (assoc :spec {:path "s" :contents (apply str (repeat 300000 "x"))})))

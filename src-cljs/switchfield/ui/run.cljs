@@ -31,17 +31,26 @@
   (if (or (= :running (:state (:lock view))) (< (js/Date.now) (or fast-until 0))) 2000 10000))
 
 (defn poller
-  "Renders nothing; polls GET /api/run (2 s while running or just started, else 10 s).
-  One request at a time; the timer is cleared on unmount."
-  []
+  "Renders nothing; polls GET /api/run (2 s while running or just started, else 10 s),
+  then calls after-poll. One request at a time; the timer is cleared on unmount."
+  [after-poll]
   (let [alive (atom true) timer (atom nil)
         tick  (fn tick []
                 (-> (state/poll!)
+                    (.then after-poll)
                     (.finally #(when @alive (reset! timer (js/setTimeout tick (delay-ms @state/app)))))))]
     (r/create-class
      {:component-did-mount tick
       :component-will-unmount #(do (reset! alive false) (js/clearTimeout @timer))
       :reagent-render (fn [] nil)})))
+
+(defn lights
+  "Three green lights that chase each other while a step is running."
+  []
+  [:span.lights {:role "img" :aria-label "running"} [:i] [:i] [:i]])
+
+(defn- starting-status []
+  [:div {:role "status"} [lights] " Starting…"])
 
 (declare open-spec-dialog!)
 
@@ -49,13 +58,17 @@
   "POST /api/run. spec is {:spec-id id} (reuse a saved spec) or {:spec-text text} (a new one);
   nil for a rerun, which keeps its own spec. :spec-required opens the spec dialog."
   [pipeline restart? spec]
-  (-> (state/post! "/api/run" (merge {:pipeline pipeline :restart? restart?} spec))
-      (.then #(do (swap! state/app assoc :spec-prompt nil :fast-until (+ (js/Date.now) 15000)) (state/poll!)))
-      (.catch (fn [e]
-                (let [{:keys [error message]} (:body (ex-data e))]
-                  (if (#{:spec-required :bad-spec} error)
-                    (open-spec-dialog! pipeline restart? message)
-                    (state/fail! e)))))))
+  (when (state/begin-start!)
+    (-> (state/post! "/api/run" (merge {:pipeline pipeline :restart? restart?} spec))
+        (.then #(do (swap! state/app assoc :spec-prompt nil :fast-until (+ (js/Date.now) 60000))
+                    (state/start-posted!)
+                    (state/poll!)))
+        (.catch (fn [e]
+                  (state/end-start!)
+                  (let [{:keys [error message]} (:body (ex-data e))]
+                    (if (#{:spec-required :bad-spec} error)
+                      (open-spec-dialog! pipeline restart? message)
+                      (state/fail! e))))))))
 
 (defn- spec-dialog
   "Run asks for a fresh specification (Markdown or Org). A saved one can be chosen
@@ -83,8 +96,9 @@
                                                  (.catch state/fail!)))}
                    title]
               " " [:span.muted (.toLocaleString (js/Date. modified))]])]])
+       (when (:starting @state/app) [starting-status])
        [:div.row
-        [:button {:type "submit" :class "primary" :disabled (str/blank? @v)} "Start run"] " "
+        [:button {:type "submit" :class "primary" :disabled (or (str/blank? @v) (some? (:starting @state/app)))} "Start run"] " "
         [:button {:type "button" :on-click #(swap! state/app assoc :spec-prompt nil)} "Cancel"]]
        (when error [:div.error {:role "alert"} error])])))
 
@@ -92,17 +106,14 @@
   "Show the dialog; the headless server given --spec/--config starts the run without it."
   ([pipeline restart?] (open-spec-dialog! pipeline restart? nil))
   ([pipeline restart? error]
-   (-> (api/get! "/api/specs")
-       (.then (fn [{:keys [supplied? specs]}]
-                (if (and supplied? (nil? error))
-                  (start! pipeline restart? nil)
-                  (swap! state/app assoc :spec-prompt {:pipeline pipeline :restart? restart? :error error :specs specs}))))
-       (.catch state/fail!))))
-
-(defn lights
-  "Three green lights that chase each other while a step is running."
-  []
-  [:span.lights {:role "img" :aria-label "running"} [:i] [:i] [:i]])
+   (when (state/begin-start!)
+     (-> (api/get! "/api/specs")
+         (.then (fn [{:keys [supplied? specs]}]
+                  (state/end-start!)
+                  (if (and supplied? (nil? error))
+                    (start! pipeline restart? nil)
+                    (swap! state/app assoc :spec-prompt {:pipeline pipeline :restart? restart? :error error :specs specs}))))
+         (.catch (fn [e] (state/end-start!) (state/fail! e)))))))
 
 (defn- finding-view [f]
   (if (and (map? f) (:problem f))
@@ -137,26 +148,11 @@
      [:pre.squash-cmd command]
      [:button {:on-click #(.writeText js/navigator.clipboard command)} "Copy"]]))
 
-(defn controls
-  "Run (hidden while a run is unfinished: the CLI would resume it anyway),
-  Resume and Restart; Run and Resume are disabled on a running or stale lock."
-  [view run pipeline]
-  (let [lock        (:state (:lock view))
-        running?    (= :running lock)
-        {hp :pipeline rv :rv} (run-data view run)
-        unfinished? (and (:unfinished? run) (not running?))]
-    [:div.runbar
-     [:div.row
-      (when-not unfinished?
-        [:button {:disabled (or running? (= :stale lock)) :on-click #(open-spec-dialog! pipeline false)} "Run"])
-      (when unfinished?
-        [:<>
-         [:button {:class "primary" :disabled (= :stale lock) :on-click #(start! (or hp pipeline) false nil)} "Resume"]
-         [:button {:on-click #(state/confirm! (model/restart-confirm-text rv (:root view))
-                                                (fn [] (start! (or hp pipeline) true nil)))} "Restart"]])
-      (when (= :stale lock)
-        [:div.banner "A previous run's lock is stale (its process is gone). Clear it with `switchfield --force-unlock` (or run again with --force-unlock)."])]
-     (when-let [prompt (:spec-prompt @state/app)] ^{:key (str prompt)} [spec-dialog prompt])
+(defn summary
+  "How the latest run went: the child's exit, polling errors, the run's state."
+  [view run]
+  (let [{hp :pipeline rv :rv} (run-data view run)]
+    [:<>
      (when-let [{:keys [exit log]} (:child run)]
        [:div.error {:role "alert"} (str "Run exited with code " exit " ")
         [:button {:on-click #(state/show-log! log)} "show log"]])
@@ -177,6 +173,31 @@
                 (when (:worktree? rv) (str " in worktree " (:worktree-path rv))))]
           [squash-panel (:squash-command rv)]
           [redirects-panel (:redirect-trail rv)]]))]))
+
+(defn controls
+  "Run (hidden while a run is unfinished: the CLI would resume it anyway),
+  Resume and Restart; Run and Resume are disabled on a running or stale lock."
+  [view run pipeline]
+  (let [lock        (:state (:lock view))
+        running?    (= :running lock)
+        {hp :pipeline rv :rv} (run-data view run)
+        unfinished? (and (:unfinished? run) (not running?))
+        starting?   (some? (:starting @state/app))]
+    [:div.runbar
+     [:div.row
+      (when-not unfinished?
+        [:button {:disabled (or starting? running? (= :stale lock)) :on-click #(open-spec-dialog! pipeline false)} "Run"])
+      (when unfinished?
+        [:<>
+         [:button {:class "primary" :disabled (or starting? (= :stale lock)) :on-click #(start! (or hp pipeline) false nil)} "Resume"]
+         [:button {:disabled starting?
+                   :on-click #(state/confirm! (model/restart-confirm-text rv (:root view))
+                                                (fn [] (start! (or hp pipeline) true nil)))} "Restart"]])
+      (when (= :stale lock)
+        [:div.banner "A previous run's lock is stale (its process is gone). Clear it with `switchfield --force-unlock` (or run again with --force-unlock)."])]
+     (when (and starting? (not (:spec-prompt @state/app))) [starting-status])
+     (when-let [prompt (:spec-prompt @state/app)] ^{:key (str prompt)} [spec-dialog prompt])
+     [summary view run]]))
 
 (defn log-pane []
   (when-let [{:keys [path text error]} (:log @state/app)]
