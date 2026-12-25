@@ -107,15 +107,14 @@
      ^{:key k} [:path {:d d :fill "none" :stroke "var(--arrow)" :stroke-width 1.5
                        :marker-end "url(#arrowhead)"}])])
 
-(defn canvas
-  "One map: :steps :problems :pipeline-problems :pipeline :run-steps :editable? :ops
-  (:ops = {:move (fn [from to]) :concurrent (fn [i on?]) :redirect (fn [i agent]) :max (fn [i n])}).
-  Without :editable? the step controls are not rendered."
-  [_]
+(defn arrowed
+  "A container of the children that draws the redirect arrows of steps between
+  the elements it holds with data-i = step index."
+  [_steps _attrs & _]
   (let [el (atom nil) paths (r/atom []) resize (atom nil)
         update! (fn [this]
                   (when-let [e @el]
-                    (let [edges (model/redirect-edges (:steps (second (r/argv this))))]
+                    (let [edges (model/redirect-edges (second (r/argv this)))]
                       (when (every? #(.querySelector e (str "[data-i='" % "']")) (mapcat (juxt :from :to) edges))
                         (let [m (measure e edges)] (when (not= m @paths) (reset! paths m)))))))]
     (r/create-class
@@ -125,11 +124,17 @@
       :component-did-update update!
       :component-will-unmount #(.removeEventListener js/window "resize" @resize)
       :reagent-render
-      (fn [{:keys [steps problems pipeline-problems pipeline run-steps] :as props}]
-        (let [by-node (model/problems->nodes problems pipeline-problems pipeline)
-              back    (into {} (map (juxt :from :to)) (model/redirect-edges steps))]
-          [:div.canvas {:ref #(reset! el %)}
-           [arrows @paths]
+      (fn [_steps attrs & children]
+        (into [:div.canvas (assoc attrs :ref #(reset! el %)) [arrows @paths]] children))})))
+
+(defn canvas
+  "One map: :steps :problems :pipeline-problems :pipeline :run-steps :editable? :ops
+  (:ops = {:move (fn [from to]) :concurrent (fn [i on?]) :redirect (fn [i agent]) :max (fn [i n])}).
+  Without :editable? the step controls are not rendered."
+  [{:keys [steps problems pipeline-problems pipeline run-steps] :as props}]
+  (let [by-node (model/problems->nodes problems pipeline-problems pipeline)
+        back    (into {} (map (juxt :from :to)) (model/redirect-edges steps))]
+    [arrowed steps {}
            (when-let [hp (seq (:header by-node))]
              [:div.header-problems
               (for [[k pr] (map-indexed vector hp)] ^{:key k} [:div.problem (pr-str pr)])])
@@ -139,4 +144,4 @@
               (when concurrent? [:div.muted "concurrent"])
               [:div.members
                (for [{:keys [index]} members]
-                 ^{:key index} [node props steps index (get by-node index) (back index) (get run-steps index)])]])]))})))
+                 ^{:key index} [node props steps index (get by-node index) (back index) (get run-steps index)])]])]))
