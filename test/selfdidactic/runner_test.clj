@@ -255,6 +255,13 @@
       (is (= [:harness-error] (map :process (attempts r))))
       (is (empty? (mapcat :violations (attempts r)))))))
 
+(deftest crashed-agent-without-changes-fails-with-its-own-error
+  (let [env (setup!)
+        r   (run-it! env {:impl (script-agent "cat >/dev/null; echo oops >&2; exit 1" :must-change true)} [step-impl])]
+    (is (= :step-failed (:status r)))
+    (is (= [:crashed] (map :process (attempts r))))
+    (is (empty? (mapcat :violations (attempts r))))))
+
 (defn- header [result] (first (entries result)))
 
 (deftest writes-dirs-are-created-ahead-of-time
