@@ -22,7 +22,7 @@
            [javafx.scene.layout VBox HBox StackPane]
            [javafx.geometry Insets]
            [javafx.scene.web WebView]
-           [javafx.stage Stage StageStyle DirectoryChooser]
+           [javafx.stage Stage StageStyle DirectoryChooser FileChooser]
            [netscape.javascript JSObject]))
 
 (defn read-theme [^Preferences preferences]
@@ -52,6 +52,7 @@
   (^void saveTheme [^String choice])
   (^void closeComplete [^String error])
   (^void openProject [])
+  (^void chooseCommand [])
   (^void loadComplete [^String error]))
 
 (defn- apply-appearance! [engine appearance]
@@ -215,6 +216,13 @@
         host (reify DesktopHost
                (loadComplete [_ error] (when-let [done @load-result] (done error)))
                (openProject [_] (show-picker! session nil stage))
+               ;; later, so the page's script is not held while the dialog is open
+               (chooseCommand [_]
+                 (Platform/runLater
+                  (fn []
+                    (when-let [file (.showOpenDialog (doto (FileChooser.) (.setTitle "Choose the program")) stage)]
+                      (.executeScript engine (str "window.switchfieldDesktop.commandChosen("
+                                                  (json/write-str (.getPath file)) ")"))))))
                (saveTheme [_ choice]
                  (save-theme! preferences choice)
                  (swap! appearance assoc :theme (model/theme-choice choice))

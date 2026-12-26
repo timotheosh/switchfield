@@ -11,7 +11,6 @@
   {:agents    [{:path [:harness] :kind :harness :req true}
                {:path [:model] :kind :text :req true}
                {:path [:description] :kind :text}
-               {:path [:path] :kind :text}
                {:path [:prompt] :kind :prompt :req true}
                {:path [:skills] :kind :skills}
                {:path [:writes] :kind :lines}
@@ -19,8 +18,7 @@
                {:path [:timeout-ms] :kind :num :min 1}
                {:path [:expects] :kind :enum :opts ["" "findings"]}
                {:path [:max-violation-retries] :kind :num :min 0}]
-   :harnesses [{:path [:command] :kind :text :req true}
-               {:path [:path] :kind :text}
+   :harnesses [{:path [:command] :kind :command :req true}
                {:path [:model :parameter] :kind :text}
                {:path [:extra-params] :kind :lines}]
    :prompts   [{:path [:path] :kind :text :req true}]
@@ -154,6 +152,14 @@
          [:button {:type "button" :disabled (or off? @pending? (empty? vs)) :on-click #(reset! pending? true)}
           "+ Add"]]))))
 
+(defn- found-note
+  "Whether the harness's saved command can be started on this machine."
+  [found nm]
+  (case (get found nm)
+    true  [:span.muted {:role "status"} "✓ found"]
+    false [:span.problem {:role "status"} "✗ not found: give a full path or a program on the PATH"]
+    nil))
+
 (defn- field [commit! root nm item off? merged {:keys [path kind opts] :as f}]
   (let [v   (get-in item path)
         k   (str root nm path (pr-str v) @tick)
@@ -165,6 +171,12 @@
                (str/join " " (map name path)) " "
                (case kind
                  :text (txt "text")
+                 :command [:<> (txt "text")
+                           (when (:desktop? @state/app)
+                             [:button {:type "button" :disabled off?
+                                       :on-click #(state/choose-command! (fn [p] (edit! commit! item f p)))}
+                              "Browse…"])
+                           [found-note (get-in @state/app [:view :found]) nm]]
                  :num  (txt "number")
                  :bool ^{:key k} [:input {:type "checkbox" :disabled off? :default-checked (boolean v)
                                           :on-change #(commit! path (when (.. % -target -checked) true))}]
@@ -178,9 +190,11 @@
                              {:disabled off? :value (or (some-> v name) "")
                               :aria-label (str/join " " (map name path))
                               :on-change #(edit! commit! item f %)
-                              :options (for [o os]
-                                         {:value o :label (cond (and (= "" o) (= :harness kind)) "—"
-                                                               (= "" o) "none" :else o)})}]))]]))
+                              :options (for [o os
+                                             :let [missing? (and (= :harness kind)
+                                                                 (false? (get (:found (:view @state/app)) (keyword o))))]]
+                                         {:value o :disabled missing? :label (cond (and (= "" o) (= :harness kind)) "—"
+                                                               (= "" o) "none" missing? (str o " (not found)") :else o)})}]))]]))
 
 (defn- confirm-post! [msg path body]
   (state/confirm! msg #(state/post-view! path body)))
@@ -198,15 +212,16 @@
                      "Remove branch override"]
               [:span.muted " the repo-wide definition will show again"]]
        [:span
-        [:button {:disabled (or off? (seq refs))
+        (when (= :repo-only layers)
+          [:button {:disabled off? :on-click #(state/post-view! "/api/override" {:op :create :item item})}
+           "Create branch override"])
+        [:button {:class "danger"
+                  :disabled (or off? (seq refs))
                   :title (when (seq refs) (str "In use by " (str/join ", " (map name refs))))
                   :on-click #(state/confirm! (str "Delete " nm "?")
                                                 (fn [] (swap! selected dissoc root)
                                                   (state/apply! [{:op :dissoc-in :path [root nm]}])))}
-         "Delete"]
-        (when (= :repo-only layers)
-          [:button {:disabled off? :on-click #(state/post-view! "/api/override" {:op :create :item item})}
-           "Create branch override"])])]))
+         "Delete"]])]))
 
 (declare new-prompt)
 
@@ -215,8 +230,10 @@
   which writes the name and every field in one go."
   [root merged off? done]
   (let [st (r/atom {:nm "" :item (if (= :agents root)
-                                   {:harness (or (some #{:opencode} (keys (:harnesses merged)))
-                                                 (first (keys (:harnesses merged))))}
+                                   {:harness (let [found (:found (:view @state/app))]
+                                                 (or (some #(when (get found %) %)
+                                                           (cons :opencode (keys (:harnesses merged))))
+                                                     :opencode))}
                                    {})})]
     (fn [root merged off? done]
       (let [{:keys [nm item error saving?]} @st
@@ -328,10 +345,12 @@
      (for [f (fields root)]
        ^{:key (:path f)}
        [field (saved-commit root nm) root nm item
-        (or off? (and builtin? (not= [:path] (:path f)))) merged f])
+        (or off? (and builtin? (not= [:command] (:path f)))) merged
+        ;; blanking a built-in's command restores its default
+        (cond-> f builtin? (assoc :req false))])
      (when (#{:prompts :skills} root)
        ^{:key (str root nm (:path item))} [item-text root nm ro?])
-     (when builtin? [:div.muted "Built-in default: only its Path can be changed. Define another harness for different options."])
+     (when builtin? [:div.muted "Built-in default: only its command can be changed. Define another harness for different options."])
      (when (and (some? refs) (not compact?))
        [:div.muted (if (empty? refs) "Not used yet."
                        (str "Used by " (if (= :agents root) "pipelines" "agents") ": " (str/join ", " (map name refs))))])

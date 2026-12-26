@@ -54,9 +54,9 @@
            [draft-buttons view nm off?]])])
      [:button {:disabled off? :on-click new!} "New pipeline"]]))
 
-(defn- pipeline-view [{:keys [merged owners fragments problems pipeline-problems drafts] :as view} run-rec p off? busy?]
+(defn- pipeline-view [{:keys [merged owners fragments problems pipeline-problems drafts] :as view} run-rec p off? busy? live!]
   [:div
-   [:div.row
+   [:div.row.pipebar
     [:button {:on-click back-to-list!} "Back to list"] " "
     [:b (name p)] " " [:span.badge (layer-badge view p)] " "
     (if-let [draft-name (model/pipeline-draft-name drafts p)]
@@ -64,9 +64,9 @@
       [:button {:disabled busy?
                 :on-click #(let [v (get-in merged [:pipelines p])]
                              (wizard/open! {:name p :new? false :value v :original (:steps v)}))}
-       "Edit pipeline"])]
-   [panels/buttons :pipelines p (model/item-layers (get owners [:pipelines p]) fragments) off?]
-   [run/controls view run-rec p]
+       "Edit pipeline"])
+    [panels/buttons :pipelines p (model/item-layers (get owners [:pipelines p]) fragments) off?]]
+   [run/run-box view run-rec p [:button {:on-click live!} "Live view"]]
    [canvas/canvas {:steps (get-in merged [:pipelines p :steps]) :problems problems
                    :pipeline-problems pipeline-problems :pipeline p
                    :run-steps (run/overlay view run-rec p)}]
@@ -74,7 +74,7 @@
 
 (defn tab
   "The Pipelines tab: list, read-only view of the selected pipeline, or the wizard."
-  [view]
+  [view live!]
   (let [{:keys [pipeline mode] run-rec :run} @state/app
         off? (= :running (:state (:lock view)))
         ;; while the list reloads after leaving the wizard its :drafts may be stale
@@ -84,6 +84,9 @@
       [wizard/wizard view]
 
       (and pipeline (= :view mode) (contains? (get-in view [:merged :pipelines]) pipeline))
-      [pipeline-view view run-rec pipeline off? busy?]
+      [pipeline-view view run-rec pipeline off? busy? live!]
 
-      :else [listing view busy?])))
+      :else [:<>
+             (when (:pipeline (run/run-data view run-rec))
+               [:button {:on-click live!} "Live view"])
+             [listing view busy?]])))

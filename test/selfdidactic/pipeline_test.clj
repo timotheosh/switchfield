@@ -370,23 +370,12 @@
   (is (empty? (sut/resume-problems {:worktree? false})))
   (is (= [:run-mode-mismatch] (map :problem (sut/resume-problems {:saved-run {:worktree? true} :worktree? false})))))
 
-(deftest agent-path-replaces-only-the-command
-  (let [harness {:command "opencode" :model {:parameter "-m"}}]
-    (is (= harness (sut/agent-harness {} harness)))
-    (is (= {:command "/opt/oc/bin/opencode" :model {:parameter "-m"}}
-           (sut/agent-harness {:path "/opt/oc/bin/opencode"} harness)))
+(deftest a-home-relative-command-is-expanded
+  (let [c (-> ctx
+              (assoc-in [:timetable :harnesses :oc :command] "~/.opencode/bin/opencode")
+              (assoc-in [:timetable :agents :tw] {:harness :oc :prompt :p :model "m"}))]
     (is (= (str (System/getProperty "user.home") "/.opencode/bin/opencode")
-           (:command (sut/agent-harness {:path "~/.opencode/bin/opencode"} harness))))))
-
-(deftest step-command-runs-the-agents-path
-  (let [c (assoc-in ctx [:timetable :agents :tw] {:harness :oc :prompt :p :model "m" :path "/opt/oc/opencode"})]
-    (is (= "/opt/oc/opencode" (first (get-in (sut/step-command c 0 {:agent :tw} {}) [:command :argv]))))))
-
-(deftest harness-path-runs-instead-of-its-command
-  (let [harness {:command "opencode" :path "/opt/oc/opencode"}]
-    (is (= "/opt/oc/opencode" (:command (sut/agent-harness {} harness))))
-    (is (= "/own/opencode" (:command (sut/agent-harness {:path "/own/opencode"} harness)))
-        "the agent's own path wins")))
+           (first (get-in (sut/step-command c 0 {:agent :tw} {}) [:command :argv]))))))
 
 (deftest the-prompt-says-where-the-agent-may-write
   (let [text (sut/jurisdiction-text "/r/wt" ["src/" "test/"])]

@@ -378,3 +378,10 @@
          (m/violation-text {:violation :out-of-jurisdiction :path "deps.edn"})))
   (is (re-find #"must change files" (m/violation-text {:violation :no-work})))
   (is (= "Violation odd." (m/violation-text {:violation :odd}))))
+
+(deftest run-actions-by-state
+  (is (= [:run] (m/run-actions false :none false)) "never run")
+  (is (= [:live :stop] (m/run-actions true :running false)))
+  (is (= [:live :resume :restart] (m/run-actions true :none true)) "stopped or failed")
+  (is (= [:live :run] (m/run-actions true :none false)) "succeeded")
+  (is (= [:stop] (m/run-actions false :running false)) "locked before the run has a record"))

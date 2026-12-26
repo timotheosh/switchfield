@@ -86,13 +86,15 @@
 
 (goog/exportSymbol "switchfieldDesktop"
                    (js-obj "setAppearance" set-desktop-appearance!
-                           "enableProjectPicker" #(reset! project-picker-available? true)
+                           "enableProjectPicker" #(do (reset! project-picker-available? true)
+                                                      (swap! state/app assoc :desktop? true))
+                           "commandChosen" state/command-chosen!
                            "whenReady" when-desktop-ready!
                            "prepareClose" prepare-desktop-close!))
 
 (defn- context-bar
   "Says which working context the user occupies; the editor one is styled apart."
-  [{:keys [merged]} {:keys [tab mode pipeline draft]}]
+  [{:keys [merged lock]} {:keys [tab mode pipeline draft]}]
   (let [res (some-> (some #(when (= tab (first %)) (second %)) tabs) str/lower-case)
         [cls text]
         (cond
@@ -103,7 +105,8 @@
           (= :pipelines tab) ["view" "Pipelines"]
           (= :raw tab) ["resource" "Raw EDN"]
           :else ["resource" (str "Resource management: " res " — reusable definitions, independent of any pipeline")])]
-    [:div.context {:class cls :role "status"} text]))
+    [:div.context {:class cls :role "status"}
+     (str text (when (= :running (:state lock)) " — run in progress, editing disabled"))]))
 
 (defn- close-navigation! [event]
   (let [menu (.closest (.-target event) "details")]
@@ -147,7 +150,6 @@
      (when (and (not error) (= :pipelines tab) (= :view mode)
                 (= pipeline (:pipeline notice)) (= (:branch view) (:branch notice)) notice)
        [:div.notice.success {:role "status" :aria-live "polite"} (:message notice)])
-     (when (= :running lock) [:div.banner "Run in progress — editing disabled"])
      (when (= :help tab) [help/screen])
      (when view
        [:div
@@ -158,10 +160,7 @@
            (case tab
              :pipelines (if (:open? shown)
                           [live/screen view]
-                          [:<>
-                           (when (= :running lock)
-                             [:button {:on-click live/open!} "Live view"])
-                           [pipelines/tab view]])
+                          [pipelines/tab view live/open!])
              :raw [raw/raw view]
              [panels/panel view tab])])])]))
 

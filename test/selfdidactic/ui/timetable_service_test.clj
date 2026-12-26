@@ -253,21 +253,28 @@
   (let [root (project) v (svc/view root "main")]
     (is (= [:hermes :kiro :opencode] (:builtin v)))
     (is (every? #(get-in v [:merged :harnesses %]) [:hermes :kiro :opencode]))
-    (doseq [op [{:op :assoc-in :path [:harnesses :kiro :command] :value "x"}
+    (doseq [op [{:op :assoc-in :path [:harnesses :kiro :extra-params] :value ["x"]}
                 {:op :dissoc-in :path [:harnesses :hermes]}]]
       (is (re-find #"read-only" (:error (svc/apply-ops! root "main" [op])))))
     (is (re-find #"read-only" (:error (svc/create-override! root "main" [:harnesses :kiro]))))
     (is (nil? (:error (svc/apply-ops! root "main" [{:op :assoc-in :path [:harnesses :mine] :value {:command "m"}}]))))))
 
-(deftest builtin-harness-path-is-editable-and-leaves-the-rest
+(deftest builtin-harness-command-is-editable-and-leaves-the-rest
   (let [root (project)
         harness #(get-in (svc/view root "main") [:merged :harnesses :opencode])
         base (harness)
-        r (svc/apply-ops! root "main" [{:op :assoc-in :path [:harnesses :opencode :path] :value "~/.opencode/bin/opencode"}])]
+        r (svc/apply-ops! root "main" [{:op :assoc-in :path [:harnesses :opencode :command] :value "~/oc"}])]
     (is (nil? (:error r)))
-    (is (= (assoc base :path "~/.opencode/bin/opencode") (harness)))
-    (is (nil? (:error (svc/apply-ops! root "main" [{:op :dissoc-in :path [:harnesses :opencode :path]}]))))
-    (is (= base (harness)))))
+    (is (= (assoc base :command "~/oc") (harness)))
+    (is (nil? (:error (svc/apply-ops! root "main" [{:op :dissoc-in :path [:harnesses :opencode :command]}]))))
+    (is (= base (harness)) "removing the override restores the default")))
+
+(deftest the-view-says-which-harness-programs-are-there
+  (let [root (project)
+        r (svc/apply-ops! root "main" [{:op :assoc-in :path [:harnesses :mine] :value {:command "sh"}}
+                                       {:op :assoc-in :path [:harnesses :gone] :value {:command "/no/such/program"}}])]
+    (is (= {:mine true :gone false} (select-keys (:found r) [:mine :gone])))
+    (is (= (:found r) (:found (svc/view root "main"))))))
 
 (deftest used-items-cannot-be-deleted
   (let [root (project)

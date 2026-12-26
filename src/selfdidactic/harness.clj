@@ -23,6 +23,26 @@
   [exception]
   {:process :harness-error :exit-code nil :out "" :err (.getMessage exception)})
 
+(defn expand-home
+  "Calculate the command with a leading ~/ replaced by home."
+  [command home]
+  (if (.startsWith (str command) "~/")
+    (str home (subs command 1))
+    command))
+
+(defn command-found?
+  "Can this command be started: an executable file when it names a path
+  (relative to root), else an executable of that name on the PATH."
+  [root command]
+  (let [command (expand-home command (System/getProperty "user.home"))
+        runs?   (fn [^File f] (and (.isFile f) (.canExecute f)))]
+    (cond
+      (empty? command) false
+      (.contains ^String command "/") (runs? (let [f (File. ^String command)]
+                                               (if (.isAbsolute f) f (File. (str root) ^String command))))
+      :else (boolean (some #(runs? (File. ^String % ^String command))
+                           (.split (str (System/getenv "PATH")) File/pathSeparator))))))
+
 (defn- builder ^ProcessBuilder [argv dir env in out err merge-err?]
   (let [pb (ProcessBuilder. ^java.util.List (vec argv))]
     (.directory pb (File. ^String dir))

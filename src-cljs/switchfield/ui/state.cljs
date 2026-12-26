@@ -12,6 +12,17 @@
   [msg yes]
   (swap! app assoc :confirm {:msg msg :yes yes}))
 
+(defonce ^:private on-command (atom nil))
+
+(defn choose-command!
+  "Ask the desktop window for a program file; then is called with its path."
+  [then]
+  (reset! on-command then)
+  (js-invoke (aget js/window "switchfieldDesktopHost") "chooseCommand"))
+
+(defn command-chosen! [path]
+  (when-let [then @on-command] (then path)))
+
 (defn- message [e]
   (let [{:keys [body]} (ex-data e)
         body (if (map? body) (or (:error body) body) body)]

@@ -125,3 +125,18 @@
   (let [stop (doto (sut/new-stop) sut/stop!)
         run  (future (sut/start ["sleep" "30"] "." {:stop stop}))]
     (is (= :crashed (:process (deref run 5000 {}))))))
+
+(deftest command-found
+  (let [dir (.toFile (java.nio.file.Files/createTempDirectory "cmd" (make-array java.nio.file.attribute.FileAttribute 0)))
+        exe (io/file dir "tool")
+        txt (io/file dir "notes")]
+    (spit exe "#!/bin/sh\n")
+    (.setExecutable exe true)
+    (spit txt "x")
+    (is (sut/command-found? "." "sh") "on the PATH")
+    (is (sut/command-found? "." (str exe)))
+    (is (sut/command-found? (str dir) "./tool") "relative to the project")
+    (is (not (sut/command-found? "." (str txt))) "not executable")
+    (is (not (sut/command-found? "." (str dir))) "a directory")
+    (is (not (sut/command-found? "." "no-such-program-here")))
+    (is (not (sut/command-found? "." "")))))

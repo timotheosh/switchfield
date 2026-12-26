@@ -183,6 +183,14 @@
          (not= :success (:status t))
          (not= :running lock))))))
 
+(defn run-actions
+  "The run box's buttons, in order. ran? is whether there is a run to look at."
+  [ran? lock unfinished?]
+  (into (if ran? [:live] [])
+        (cond (= :running lock) [:stop]
+              unfinished?       [:resume :restart]
+              :else             [:run])))
+
 (defn steps->layout
   "Group adjacent :concurrent steps, as pipeline/step-groups does."
   [steps]
