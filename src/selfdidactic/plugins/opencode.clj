@@ -56,7 +56,7 @@
                      (str "  - {action: skill, resource: "
                           (json/write-str (flags/arg-str id) :escape-slash false) ", effect: allow}\n"))))))
 
-(defn agent-profile [agent-id {:keys [model description skills]}]
+(defn agent-profile [agent-id {:keys [model description skills]} _harness]
   {:directory [".opencode" "agents"]
    :skills-directory [".opencode" "skills"]
    :suffix ".md"

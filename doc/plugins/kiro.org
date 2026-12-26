@@ -63,7 +63,9 @@ For a timetable agent named =:reviewer=, Switchfield writes
 checkout with =--no-worktree=. It refreshes the file before each launch,
 selects it with =--agent=, and leaves it available afterward. In the checkout,
 the retained file follows the usual Git dirty-checkout rules. The profile uses the
-agent's =:model= and optional =:description=. The agent's =:prompt= is not
+agent's =:model= and optional =:description=, and lists ="tools": ["*"]= (without
+it the agent has no tools at all). That makes tools visible but approves none
+(see Permissions below). The agent's =:prompt= is not
 in the profile: it goes on stdin with the specification, whatever the harness.
 Each of the agent's =:skills= becomes a
 =skill://.kiro/skills/<id>/SKILL.md= resource, and Switchfield copies each
@@ -104,7 +106,14 @@ when the model sends them; no extra flag is used.
 In =--no-interactive= mode there is nobody to approve a tool call. A tool that
 is not pre-approved is *denied and the run carries on with exit 0* (it does
 not hang or fail), so a missing approval shows up as the agent not doing the
-work, not as a crash. Pre-approve what the agent needs:
+work, not as a crash, and the step is still recorded =ok=.
+
+kiro-cli 3.14.0 ignores =--trust-tools= for a generated profile, so
+Switchfield repeats the harness's list as the profile's =allowedTools=
+(=execute_bash= is written as =shell=). The default approves reading and
+writing, not shell; add =execute_bash= to =--trust-tools= to approve shell.
+Whether a profile you select with =--agent= honors =--trust-tools= is not
+checked; give it its own =allowedTools=. The options Kiro offers:
 
 - =--trust-tools=<list>= for tool-level scoping, e.g.
   =--trust-tools=fs_read,fs_write= trusts reading and writing but not shell.
@@ -161,6 +170,13 @@ the harness.
 :PROPERTIES:
 :CUSTOM_ID: verified
 :END:
+
+With kiro-cli 3.14.0 and the generated profile (real runs, 2026-12-25):
+writes and shell were denied under =--trust-tools=fs_read,fs_write= and
+=--trust-tools=read,write,shell=; with ="allowedTools": ["fs_read","fs_write"]=
+added to the profile, a write and read succeeded and shell was denied. A pipeline step
+with the generated profile under =--trust-tools=fs_read,fs_write,execute_bash=
+wrote a file, read it and ran a shell command.
 
 Checked against kiro-cli 2.18.0: a stdin prompt (exit 0), an unknown model
 (exit 1), SIGTERM (exit 143), a denied unapproved write (exit 0), and writes
