@@ -149,11 +149,10 @@
       (when-let [status (:status (get (:steps rv) i))] [:span.muted (name status)])
       [:label [:input {:type "checkbox" :checked (boolean follow?)
                        :on-change #(swap! state/app assoc-in [:live :follow?] (.. % -target -checked))}]
-       " follow"]
-      [run/stop-control (:run app)]
-      [:button {:on-click #(swap! state/app assoc-in [:live :open?] false)} "Close"]]
+       " follow"]]
      (when error [:div.error {:role "alert"} error])
-     [run/summary view (:run app)]
+     [run/run-box view (:run app) pipeline
+      [:button {:on-click #(swap! state/app assoc-in [:live :open?] false)} "Close"]]
      (when (and i (not= :running (:status (get (:steps rv) i))))
        [failure (model/failed-attempt (:entries (:run app)) i)])
      [:div.split.live

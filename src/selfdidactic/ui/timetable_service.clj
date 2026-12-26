@@ -1,6 +1,7 @@
 (ns selfdidactic.ui.timetable-service
   "Reads and edits the timetable fragments of a project for one branch."
-  (:require [clojure.edn :as edn]
+  (:require [selfdidactic.harness :as harness]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [selfdidactic.pipeline :as pipeline]
             [selfdidactic.runner :as runner]
@@ -54,10 +55,12 @@
                     acc data))
           {} frags))
 
-(defn- view* [frags]
+(defn- view* [root frags]
   (let [frags (map parse frags)
         merged (apply timetable/merge-timetables timetable/builtin (keep :data frags))]
     {:merged    merged
+     :found     (into {} (for [[k h] (:harnesses merged)]
+                           [k (harness/command-found? root (str (:command h)))]))
      :builtin   (vec (sort timetable/builtin-harnesses))
      :problems  (into (vec (timetable/problems merged))
                       (for [{:keys [file error]} frags :when error]
@@ -74,7 +77,7 @@
             (assoc p :pipeline pname)))
      :owners    (update-vals (owners frags) #(assoc % :winner (peek (:defined-in %))))}))
 
-(defn view [root branch] (view* (fragment-files root branch)))
+(defn view [root branch] (view* root (fragment-files root branch)))
 
 (defn- write!
   "Write the named fragments; nil on success, or {:error} with nothing written
@@ -120,11 +123,11 @@
 
 (defn- run-ops
   "Fold ops over the fragments: {:frags :files} or {:error}. Ops on a built-in
-  harness are refused, except on its :path, which points it at an installed tool."
+  harness are refused, except on its :command, which points it at an installed tool."
   [root branch ops]
   (if-let [op (first (filter #(and (= :harnesses (first (:path %)))
                                    (timetable/builtin-harnesses (second (:path %)))
-                                   (not= [:path] (drop 2 (:path %))))
+                                   (not= [:command] (drop 2 (:path %))))
                              ops))]
     {:error (str "built-in harness " (name (second (:path op))) " is read-only")}
     (reduce (fn [{:keys [frags files]} op]
@@ -154,7 +157,7 @@
     (if (:error r)
       r
       (or (write! root branch (:frags r) (:files r))
-          (view* (:frags r))))))
+          (view* root (:frags r))))))
 
 (defn preview-ops
   "What apply-ops! would produce, without writing: {:view :files [rel ...]} or {:error}."
@@ -162,7 +165,7 @@
   (let [r (run-ops root branch ops)]
     (if (:error r)
       r
-      (let [v (view* (:frags r))
+      (let [v (view* root (:frags r))
             merged (:merged v)
             dirs (cond-> [(str (io/file root ".switchfield"))]
                    (branch-dir-ok? root branch)
@@ -189,7 +192,7 @@
       bad {:error bad}
       :else (let [frags (mapv #(if (= file (:file %)) (assoc % :text text) %) frags)]
               (or (write! root branch frags #{file})
-                  (view* frags))))))
+                  (view* root frags))))))
 
 (defn- branch-file [branch root-key]
   (str ".switchfield/" (pipeline/encode-branch branch) "/" (name root-key) ".edn"))
@@ -201,7 +204,7 @@
         file (branch-file branch root-key)
         frag (or (first (filter #(= file (:file %)) frags))
                  {:file file :dir :branch :text "{}"})
-        value (get-in (:merged (view* frags)) item)
+        value (get-in (:merged (view* root frags)) item)
         {:keys [text unsupported]}
         (when (some? value)
           (fragments/apply-op (:text frag) {:op :assoc-in :path item :value value}))]
@@ -213,7 +216,7 @@
       :else (let [frags (order (conj (vec (remove #(= file (:file %)) frags))
                                      (assoc frag :text text)))]
               (or (write! root branch frags #{file})
-                  (view* frags))))))
+                  (view* root frags))))))
 
 (defn remove-override!
   "Remove the item from every branch fragment that defines it."
@@ -226,4 +229,4 @@
       {:error u}
       (let [out (mapv #(if-let [r (res (:file %))] (assoc % :text (:text r)) %) frags)]
         (or (write! root branch out (set (keys res)))
-            (view* out))))))
+            (view* root out))))))

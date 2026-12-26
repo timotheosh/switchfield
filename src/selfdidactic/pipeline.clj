@@ -7,6 +7,7 @@
             [clojure.string :as str]
             [clojure.walk :as walk]
             [selfdidactic.git :as git]
+            [selfdidactic.harness :as harness]
             [selfdidactic.plugins :as plugins]))
 
 (def max-argv-bytes
@@ -261,23 +262,13 @@
                           (jurisdiction-text work-dir writes)
                           (render-context context)])))
 
-(defn agent-harness
-  "Calculate the agent's harness, running the agent's own :path, else the
-  harness's :path (a leading ~/ is the home directory), instead of the
-  harness's :command. The harness itself, built-in or not, is left as defined."
-  [agent harness]
-  (if-let [path (or (:path agent) (:path harness))]
-    (assoc harness :command (if (str/starts-with? path "~/")
-                              (str (System/getProperty "user.home") (subs path 1))
-                              path))
-    harness))
-
 (defn step-command
   "Calculate {:command {:argv :stdin}} for a step, or {:problem ...} when the
   plugin rejects it (e.g. skills opencode cannot take). Never throws."
   [{:keys [config timetable prompt-texts spec work-dir]} i step context]
   (let [agent   (get-in timetable [:agents (:agent step)])
-        harness (agent-harness agent (get-in timetable [:harnesses (:harness agent)]))
+        harness (-> (get-in timetable [:harnesses (:harness agent)])
+                    (update :command harness/expand-home (System/getProperty "user.home")))
         text    (get-in prompt-texts [(:prompt agent) :text])]
     (try
       {:command (plugins/step-command!

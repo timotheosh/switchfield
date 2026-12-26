@@ -158,16 +158,20 @@
                     (state/fail! e)))))))
 
 (defn stop-control
-  "The Stop button while a run holds the lock, then how the stop is going."
-  [run]
-  (when (= :running (:state (:lock run)))
-    (if-let [{:keys [overdue?]} (:stopping @state/app)]
-      (if overdue?
-        [:span.error {:role "alert"} "The run has not stopped. A run started by an older Switchfield cannot be stopped from here."]
-        [:span {:role "status"} [lights] " Stopping…"])
-      [:button {:on-click #(state/confirm! "Stop this run? The current stage's work will be discarded on resume."
-                                           stop!)}
-       "Stop"])))
+  "Stop run, asking in place, then how the stop is going."
+  []
+  (let [asking? (r/atom false)]
+    (fn []
+      (if-let [{:keys [overdue?]} (:stopping @state/app)]
+        (if overdue?
+          [:span.error {:role "alert"} "The run has not stopped. A run started by an older Switchfield cannot be stopped from here."]
+          [:span {:role "status"} [lights] " Stopping…"])
+        (if @asking?
+          [:span.ask {:role "alertdialog" :aria-label "Stop this run?"}
+           "Discard this stage's work and stop?"
+           [:button {:class "danger" :on-click #(do (reset! asking? false) (stop!))} "Stop"]
+           [:button {:auto-focus true :on-click #(reset! asking? false)} "Keep running"]]
+          [:button {:on-click #(reset! asking? true)} "Stop run"])))))
 
 (defn- squash-panel
   "The command that combines the run's stage commits into one signed commit."
@@ -178,57 +182,57 @@
      [:pre.squash-cmd command]
      [:button {:on-click #(.writeText js/navigator.clipboard command)} "Copy"]]))
 
-(defn summary
-  "How the latest run went: the child's exit, polling errors, the run's state."
-  [view run]
-  (let [{hp :pipeline rv :rv} (run-data view run)]
-    [:<>
-     (when-let [{:keys [exit log]} (:child run)]
-       [:div.error {:role "alert"} (str "Run exited with code " exit " ")
-        [:button {:on-click #(state/show-log! log)} "show log"]])
-     (when-let [e (:run-error @state/app)] [:div.error {:role "alert"} (str "Run status: " e)])
-     (when (:overlay-stale? rv)
-       [:div.muted "The pipeline changed since this run; step statuses are hidden."])
-     (when rv
-       (let [steps   (get-in view [:merged :pipelines hp :steps] [])
-             running (for [[i s] (map-indexed vector (:steps rv)) :when (= :running (:status s))]
-                       (model/step-name steps i))]
-         [:<>
-          [:div.runsum {:class (name (:state rv))}
-           (when (seq running) [lights])
-           (str (when (seq running) " ") "Run of " (name hp) ": " (name (:state rv))
-                (when (seq running) (str " " (str/join ", " running)))
-                (when (:exit-status rv) (str ", " (get exit-text (:exit-status rv) (name (:exit-status rv)))))
-                (when (:resumed? rv) " (resumed)")
-                (when (:worktree? rv) (str " in worktree " (:worktree-path rv))))]
-          [squash-panel (:squash-command rv)]
-          [redirects-panel (:redirect-trail rv)]]))]))
-
-(defn controls
-  "Run (hidden while a run is unfinished: the CLI would resume it anyway),
-  Resume and Restart; Run and Resume are disabled on a running or stale lock."
-  [view run pipeline]
-  (let [lock        (:state (:lock view))
-        running?    (= :running lock)
+(defn run-box
+  "The latest run: how it went, and the buttons that act on it. extra is the
+  caller's own button for looking at the run (Live view, or Close)."
+  [view run pipeline extra]
+  (let [lock        (:state (:lock run))
         {hp :pipeline rv :rv} (run-data view run)
-        unfinished? (and (:unfinished? run) (not running?))
-        starting?   (some? (:starting @state/app))]
+        unfinished? (and (:unfinished? run) (not= :running lock))
+        starting?   (some? (:starting @state/app))
+        target      (or hp pipeline)
+        steps       (get-in view [:merged :pipelines hp :steps] [])
+        running     (for [[i s] (map-indexed vector (:steps rv)) :when (= :running (:status s))]
+                      (model/step-name steps i))
+        buttons
+        (for [action (model/run-actions (some? rv) lock unfinished?)]
+          ^{:key action}
+          [:<>
+           (case action
+             :live    extra
+             :stop    [stop-control]
+             :run     [:button {:class "primary" :disabled (or starting? (= :stale lock))
+                                :on-click #(open-spec-dialog! pipeline false)} "Run"]
+             :resume  [:button {:class "primary" :disabled (or starting? (= :stale lock))
+                                :on-click #(start! target false nil)} "Resume"]
+             :restart [:button {:disabled starting?
+                                :on-click #(state/confirm! (model/restart-confirm-text rv (:root view))
+                                                           (fn [] (start! target true nil)))} "Restart"])])]
     [:div.runbar
-     [:div.row
-      [stop-control run]
-      (when-not unfinished?
-        [:button {:disabled (or starting? running? (= :stale lock)) :on-click #(open-spec-dialog! pipeline false)} "Run"])
-      (when unfinished?
-        [:<>
-         [:button {:class "primary" :disabled (or starting? (= :stale lock)) :on-click #(start! (or hp pipeline) false nil)} "Resume"]
-         [:button {:disabled starting?
-                   :on-click #(state/confirm! (model/restart-confirm-text rv (:root view))
-                                                (fn [] (start! (or hp pipeline) true nil)))} "Restart"]])
-      (when (= :stale lock)
-        [:div.banner "A previous run's lock is stale (its process is gone). Clear it with `switchfield --force-unlock` (or run again with --force-unlock)."])]
+     [:div.runsum {:class (some-> rv :state name)}
+      [:div.runhead
+       [:span.runtext
+        (when (seq running) [lights])
+        (if rv
+          (str (when (seq running) " ") "Run of " (name hp) ": " (name (:state rv))
+               (when (seq running) (str " " (str/join ", " running)))
+               (when (:exit-status rv) (str ", " (get exit-text (:exit-status rv) (name (:exit-status rv)))))
+               (when (:resumed? rv) " (resumed)"))
+          "No run to show.")]
+       (into [:div.row] buttons)]
+      (when (:worktree? rv) [:div.where (str "worktree " (:worktree-path rv))])
+      (when-let [{:keys [exit log]} (:child run)]
+        [:div.error {:role "alert"} (str "Run exited with code " exit " ")
+         [:button {:on-click #(state/show-log! log)} "show log"]])
+      (when-let [e (:run-error @state/app)] [:div.error {:role "alert"} (str "Run status: " e)])]
+     (when (= :stale lock)
+       [:div.banner "A previous run's lock is stale (its process is gone). Clear it with `switchfield --force-unlock` (or run again with --force-unlock)."])
      (when (and starting? (not (:spec-prompt @state/app))) [starting-status])
      (when-let [prompt (:spec-prompt @state/app)] ^{:key (str prompt)} [spec-dialog prompt])
-     [summary view run]]))
+     (when (:overlay-stale? rv)
+       [:div.muted "The pipeline changed since this run; step statuses are hidden."])
+     [squash-panel (:squash-command rv)]
+     [redirects-panel (:redirect-trail rv)]]))
 
 (defn log-pane []
   (when-let [{:keys [path text error]} (:log @state/app)]

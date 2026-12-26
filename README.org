@@ -260,14 +260,14 @@ working tree by content; a change outside the agent's =:writes=, or any
 change to HEAD, refs or the index, rolls back the whole step and re-runs the
 agent with the violations in its prompt, up to =:max-violation-retries=
 (default 2). Optional agent keys: =:must-change=, =:timeout-ms=,
-=:expects :findings=, and =:path=: the program to run for this agent instead
-of its harness's =:command= (a leading =~/= is your home directory). Use it
-when the tool is not on the PATH of the process that starts the run, for
-example =:path "~/.opencode/bin/opencode"=; the harness, built-in or not, stays
-as defined. A harness takes the same optional =:path= and applies it to every
-agent on it, so set it once on =:opencode= (the UI lets you edit just that field
-of a built-in harness; the override is saved in your own timetable file) rather
-than on each agent. An agent's own =:path= wins over its harness's.
+=:expects :findings=.
+
+A harness's =:command= is the program it runs: a name on the PATH of the
+process that starts the run, or the path of an executable (a leading =~/= is your
+home directory). In the UI you can edit it for any harness, built-in ones
+included (their other settings are read-only, and clearing the field restores
+the default), and the desktop window has a *Browse…* button. A harness whose
+command is not found is marked, and cannot be chosen for an agent.
 
 A step may instead be ={:command {:args ["mvn" "test"] :artifact "target/x.jar"}}=
 (optional =:timeout-ms= on the step): the runner runs the argv in the working
@@ -686,6 +686,11 @@ $ java -jar /path/to/switchfield.jar --headless --port 7793
   shape the editor cannot place is refused; make it in Raw EDN.
 
 *** Running
+The run box under the pipeline's name shows the latest run and holds the
+buttons that act on it: *Run* when nothing is unfinished, *Stop run* while a
+run holds the lock, *Resume* and *Restart* for an unfinished run, and
+*Live view* whenever there is a run to look at. The live view has the same box.
+
 *Run* starts the CLI as a subprocess (via =clojure.main=, with =--no-progress=,
 and for an unfinished run in the saved run's worktree or in-place mode), so the
 lock, resume, =--restart= and exit codes 3, 4 and 5 are the command line's.
@@ -697,8 +702,8 @@ ignores the SIGINT/SIGHUP sent to the terminal's process group). While a run
 is unfinished, *Run* is hidden: the CLI resumes the saved run whichever
 pipeline is selected. Run and Resume are disabled while the lock is stale. An
 unfinished run is resumed by default;
-*Stop* (while a run holds the lock, however it was started) asks for
-confirmation, then has the run kill its agents and release the lock.
+*Stop run* (while a run holds the lock, however it was started) asks for
+confirmation in place, then has the run kill its agents and release the lock.
 *Restart* asks for confirmation first and does what =--restart= does (see the
 warning under [[#resuming-and-restarting-a-run][Resuming and restarting a run]]): it restores the work directory (the run's
 worktree, or the project root for an in-place run) to the run's starting
@@ -720,7 +725,7 @@ When a run starts (or the page is opened during one), the Pipelines tab shows
 the live view: the pipeline's steps in a sidebar, and beside them the output of
 the running step. Choose another step in the sidebar to read its output. The
 view stays after the run ends; *Close* returns to the pipeline, and
-*Live view* reopens it while a run is going.
+*Live view* reopens it, during the run or afterwards.
 
 Agent steps show what the harness reports as it arrives: messages as text, and
 thoughts, tool calls, tool results and the final reply as entries you can

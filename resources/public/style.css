@@ -97,6 +97,12 @@ code { font-family:ui-monospace,monospace; background:var(--card); padding:0 .3e
 /* run views */
 .runbar { margin:.6rem 0 1rem; }
 .runbar > .muted { margin-top:.4rem; }
+.pipebar > .row { margin:0 0 0 auto; }
+.runhead { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+.runhead > .row { margin:0 0 0 auto; }
+.where { font-size:.85em; margin-top:.2rem; }
+.ask { display:inline-flex; gap:.35rem; flex-wrap:wrap; align-items:center; color:var(--fg); }
+button.danger { color:var(--bad); border-color:var(--bad); }
 .banner { border:1px solid color-mix(in srgb, var(--fg) 20%, var(--warn)); }
 .error { border-left:3px solid var(--bad); padding:.3rem .6rem; background:color-mix(in srgb, var(--bad) 8%, var(--bg)); border-radius:var(--radius); }
 .notice.success { color:var(--ok); border-left:3px solid var(--ok); padding:.3rem .6rem;
