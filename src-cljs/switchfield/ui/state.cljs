@@ -86,6 +86,7 @@
                        (cond-> (assoc s :run run :run-error nil)
                          (and lock (:view s)) (assoc-in [:view :lock] lock)
                          started? (assoc :live {:open? true :follow? true})
+                         (not= :running (:state lock)) (dissoc :stopping)
                          true (settle-start (js/Date.now)))))))
 
 (defn poll! []

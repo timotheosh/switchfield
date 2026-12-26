@@ -52,9 +52,10 @@
 
 (defn- child-status
   "{:exit n :log path} when the last child started here, for this branch dir,
-  has exited non-zero, else nil."
+  has failed, else nil. A stopped run (130,
+  or 143 after kill) is not a failure."
   [{:keys [^Process process log] child-dir :dir} dir]
-  (when (and process (= child-dir dir) (not (.isAlive process)) (not (zero? (.exitValue process))))
+  (when (and process (= child-dir dir) (not (.isAlive process)) (not (#{0 130 143} (.exitValue process))))
     {:exit (.exitValue process) :log log}))
 
 (def ^:private event-text-limit 20000)
@@ -149,6 +150,11 @@
                          :worktree? (when unfinished? (saved-worktree record))})]
               (reset! child (assoc r :dir dir))
               (reply 200 (dissoc r :process)))))
+
+        ["POST" "/api/run/stop"]
+        (if (runs/request-stop! dir)
+          (reply 200 {:stopping true})
+          (reply 409 {:error :not-running}))
 
         ["GET" "/api/specs"]
         (reply 200 {:supplied? (runs/spec-supplied? cli-args) :specs (runs/list-specs root)})

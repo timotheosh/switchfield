@@ -53,6 +53,13 @@
     (is (nil? (m/live-step [(s :pending) (s :ok)] nil)) "skipped stages have not run here")
     (is (nil? (m/live-step nil nil)))))
 
+(deftest live-step-of-a-stopped-run
+  (let [view [{:status :pending :attempts 0} {:status :ok :attempts 1}]]
+    (is (= 0 (m/live-step view nil 0)) "the step cut off has no attempt, but was started last")
+    (is (= 1 (m/live-step view 1 0)) "the selection still wins"))
+  (is (= 0 (m/last-started [header {:entry :step-log :step 1} {:entry :step-log :step 0}])))
+  (is (nil? (m/last-started [{:entry :step-log :step 1} header]))))
+
 (deftest starting-status
   (let [run      {:file "r1" :entries [1 2] :lock {:state :none}}
         starting {:mark (m/run-mark run) :until 100}]

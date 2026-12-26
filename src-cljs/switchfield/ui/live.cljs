@@ -23,7 +23,7 @@
   "What the view shows: the run view's steps, the shown step's index and its logs."
   [{:keys [live view] run-rec :run}]
   (let [{:keys [pipeline rv]} (run/run-data view run-rec)
-        i (model/live-step (:steps rv) (:step live))]
+        i (model/live-step (:steps rv) (:step live) (model/last-started (:entries run-rec)))]
     {:pipeline pipeline :rv rv :i i
      :logs (get (model/step-logs (:entries run-rec)) i)
      :running? (and (= :running (:state (:lock run-rec)))
@@ -112,9 +112,9 @@
                                (reset! top y)))}]
               children))})))
 
-(defn- sidebar [steps rv i]
+(defn- sidebar [steps rv i started]
   (let [back (into {} (map (juxt :from :to)) (model/redirect-edges steps))
-        auto (model/live-step (:steps rv) nil)]
+        auto (model/live-step (:steps rv) nil started)]
     [:nav.sidebar {:aria-label "Pipeline steps"}
      [canvas/arrowed steps {:style {:padding-right (+ 16 (* 9 (count back)))}}
       [:ul
@@ -150,13 +150,14 @@
       [:label [:input {:type "checkbox" :checked (boolean follow?)
                        :on-change #(swap! state/app assoc-in [:live :follow?] (.. % -target -checked))}]
        " follow"]
+      [run/stop-control (:run app)]
       [:button {:on-click #(swap! state/app assoc-in [:live :open?] false)} "Close"]]
      (when error [:div.error {:role "alert"} error])
      [run/summary view (:run app)]
      (when (and i (not= :running (:status (get (:steps rv) i))))
        [failure (model/failed-attempt (:entries (:run app)) i)])
      [:div.split.live
-      [sidebar steps rv i]
+      [sidebar steps rv i (model/last-started (:entries (:run app)))]
       [:div.workspace
        ^{:key (str path)}
        [log-box follow?

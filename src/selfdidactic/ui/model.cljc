@@ -131,14 +131,23 @@
                      (= :step-failed (:step-status e))))
       (select-keys e [:process :reason :err :violations]))))
 
+(defn last-started
+  "The step of the latest generation's last :step-log, or nil."
+  [entries]
+  (let [at (or (last (keep-indexed #(when (= :header (:entry %2)) %1) entries)) 0)]
+    (:step (last (filter #(= :step-log (:entry %)) (drop at entries))))))
+
 (defn live-step
   "The step index the live view shows: selected if set, else the first running
-  step of a run-view's :steps, else the last one that has run; else nil."
-  [view-steps selected]
-  (let [index-where (fn [pred] (keep-indexed #(when (pred %2) %1) view-steps))]
-    (or selected
-        (first (index-where #(= :running (:status %))))
-        (last (index-where #(pos? (:attempts %)))))))
+  step of a run-view's :steps, else the one started last (a stopped step has no
+  attempt), else the last one that has run; else nil."
+  ([view-steps selected] (live-step view-steps selected nil))
+  ([view-steps selected started]
+   (let [index-where (fn [pred] (keep-indexed #(when (pred %2) %1) view-steps))]
+     (or selected
+         (first (index-where #(= :running (:status %))))
+         started
+         (last (index-where #(pos? (:attempts %))))))))
 
 (defn run-mark
   "What changes in a polled run when a run has written to its record."

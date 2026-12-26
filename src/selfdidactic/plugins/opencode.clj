@@ -19,13 +19,15 @@
 
   Always runs via `opencode run`, which is non-interactive. The prompt goes on
   stdin: opencode reads its message from there, which avoids argv length
-  limits and prompts that look like flags. opencode has no skills flag: an
+  limits and prompts that look like flags. --standalone keeps the agent in this
+  process's tree: with the shared background service, killing the command
+  leaves the agent working. opencode has no skills flag: an
   agent's :skills reach it through the generated agent profile. The
   harness's :extra-params are passed through verbatim."
   [harness agent prompt]
   (when-not (and (string? prompt) (seq prompt))
     (throw (ex-info "Run requires a non-empty prompt" {:prompt prompt})))
-  {:argv (vec (concat [(:command harness) "run" "--format" "json" "--thinking"]
+  {:argv (vec (concat [(:command harness) "run" "--standalone" "--format" "json" "--thinking"]
                       (flags/flag-args (:model harness) (:model agent))
                       (:extra-params harness)))
    :stdin prompt})

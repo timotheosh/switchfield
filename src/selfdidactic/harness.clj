@@ -57,16 +57,45 @@
     (when-not finished? (kill-tree! process))
     (not finished?)))
 
+(defn new-stop
+  "A handle that can stop the processes started with it as :stop."
+  []
+  {:requested (promise) :processes (atom #{})})
+
+(defn stop-requested?
+  "Has stop! been called, or is it within wait-ms?"
+  ([stop] (boolean (and stop (realized? (:requested stop)))))
+  ([stop wait-ms] (boolean (and stop (deref (:requested stop) wait-ms false)))))
+
+(defn stop!
+  "Kill the tree of every process running with this stop, and of any started
+  with it from now on."
+  [{:keys [requested processes]}]
+  (when (deliver requested true)
+    (run! kill-tree! @processes)))
+
+(defn- await-stoppable!
+  "await-exit! for a process that stop! can kill."
+  [^Process process timeout-ms {:keys [processes] :as stop}]
+  (if-not stop
+    (await-exit! process timeout-ms)
+    (try
+      ;; Register before looking, so no process slips between the two.
+      (swap! processes conj process)
+      (when (stop-requested? stop) (kill-tree! process))
+      (await-exit! process timeout-ms)
+      (finally (swap! processes disj process)))))
+
 (defn- run-in-files!
   "Run the builder's process with stdin from `in` (or nil), output captured in
   the files, so a chatty child can never block on a full pipe."
-  [argv dir {:keys [env timeout-ms exit-reasons merge-err?]} ^File in ^File out ^File err]
+  [argv dir {:keys [env timeout-ms exit-reasons merge-err? stop]} ^File in ^File out ^File err]
   ;; Opened before the start and read through these streams, so output survives
   ;; the child removing or renaming the files.
   (with-open [out-stream (io/input-stream out)
               err-stream (io/input-stream err)]
     (let [process (.start (builder argv dir env in out err merge-err?))
-          timed-out? (await-exit! process timeout-ms)]
+          timed-out? (await-stoppable! process timeout-ms stop)]
       (classify {:exit (.exitValue process)
                  :out (slurp out-stream) :err (slurp err-stream)
                  :timed-out? timed-out?}
@@ -98,7 +127,8 @@
   the child, :env extra environment, :timeout-ms (none when nil),
   :exit-reasons {exit-code reason} naming a crash, :merge-err? to interleave
   stderr into stdout (as 2>&1), :out-file and :err-file paths to keep the
-  output in (used only as a pair; one alone is ignored). A command that cannot be started is a :harness-error result; files
+  output in (used only as a pair; one alone is ignored), :stop a new-stop that
+  can kill the process. A command that cannot be started is a :harness-error result; files
   that cannot be created are a :log-failed message on an otherwise normal one."
   ([argv dir] (start argv dir {}))
   ([argv dir {:keys [stdin] :as options}]

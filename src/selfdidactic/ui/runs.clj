@@ -1,6 +1,6 @@
 (ns selfdidactic.ui.runs
-  "Reads the runner's on-disk run record and lock, and starts runs. Never
-  changes runner behavior."
+  "Reads the runner's on-disk run record and lock, starts runs and asks them to
+  stop."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -19,6 +19,16 @@
           (let [p (pipeline/lock-problem
                    lock (runner/hostname) (boolean (and (:pid lock) (runner/pid-alive? (:pid lock)))))]
             {:state (if (= :stale-lock (:problem p)) :stale :running) :lock lock}))))))
+
+(defn request-stop!
+  "Ask the branch's run to stop; false when none is running."
+  [dir]
+  (if (= :running (:state (lock-state dir)))
+    (let [f (runner/stop-file dir)]
+      (io/make-parents f)
+      (spit f "")
+      true)
+    false))
 
 (defn latest-record
   "{:file f :entries [...]} for the newest file in <dir>/runs, or nil. Lines

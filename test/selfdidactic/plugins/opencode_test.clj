@@ -14,31 +14,31 @@
             [["model and prompt"
               {:model "anthropic/claude-sonnet-4.6"}
               "do the thing"
-              {:argv ["opencode" "run" "--format" "json" "--thinking" "-m" "anthropic/claude-sonnet-4.6"]
+              {:argv ["opencode" "run" "--standalone" "--format" "json" "--thinking" "-m" "anthropic/claude-sonnet-4.6"]
                :stdin "do the thing"}]
              ["model absent"
               {}
               "p"
-              {:argv ["opencode" "run" "--format" "json" "--thinking"] :stdin "p"}]
+              {:argv ["opencode" "run" "--standalone" "--format" "json" "--thinking"] :stdin "p"}]
              ["empty skills supply nothing"
               {:model "m" :skills []}
               "p"
-              {:argv ["opencode" "run" "--format" "json" "--thinking" "-m" "m"] :stdin "p"}]
+              {:argv ["opencode" "run" "--standalone" "--format" "json" "--thinking" "-m" "m"] :stdin "p"}]
              ["prompt starting with - cannot be mistaken for a flag"
               {:model "m"}
               "-x"
-              {:argv ["opencode" "run" "--format" "json" "--thinking" "-m" "m"] :stdin "-x"}]]]
+              {:argv ["opencode" "run" "--standalone" "--format" "json" "--thinking" "-m" "m"] :stdin "-x"}]]]
       (testing label
         (is (= expected (sut/build-command harness agent prompt))))))
 
   (testing "extra params pass through"
-    (is (= {:argv ["opencode" "run" "--format" "json" "--thinking" "-m" "m" "--auto" "--print-logs"] :stdin "p"}
+    (is (= {:argv ["opencode" "run" "--standalone" "--format" "json" "--thinking" "-m" "m" "--auto" "--print-logs"] :stdin "p"}
            (sut/build-command (assoc harness :extra-params ["--auto" "--print-logs"])
                               {:model "m"}
                               "p"))))
 
   (testing "skills add no flag: they travel in the agent profile"
-    (is (= ["opencode" "run" "--format" "json" "--thinking" "-m" "m"]
+    (is (= ["opencode" "run" "--standalone" "--format" "json" "--thinking" "-m" "m"]
            (:argv (sut/build-command harness {:model "m" :skills [:acd]} "p")))))
 
   (testing "a nil prompt throws"

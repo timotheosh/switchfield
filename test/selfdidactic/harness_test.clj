@@ -1,5 +1,6 @@
 (ns selfdidactic.harness-test
-  (:require [clojure.string :as str]
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [selfdidactic.harness :as sut])
   (:import [java.nio.file Files]
@@ -108,3 +109,19 @@
         r (sut/start ["sh" "-c" "echo hi; rm -rf l"] d {:out-file (str d "/l/o") :err-file (str d "/l/e")})]
     (is (= :ok (:process r)))
     (is (= "hi\n" (:out r)))))
+
+(deftest stop-kills-the-process-tree
+  (let [dir  (temp-dir)
+        stop (sut/new-stop)
+        run  (future (sut/start ["sh" "-c" "(sleep 2; touch late) & wait"] dir {:stop stop}))]
+    (Thread/sleep 500)
+    (sut/stop! stop)
+    (sut/stop! stop)
+    (is (= :crashed (:process (deref run 5000 {}))))
+    (Thread/sleep 2500)
+    (is (not (.exists (io/file dir "late"))))))
+
+(deftest a-process-started-after-stop-is-killed-at-once
+  (let [stop (doto (sut/new-stop) sut/stop!)
+        run  (future (sut/start ["sleep" "30"] "." {:stop stop}))]
+    (is (= :crashed (:process (deref run 5000 {}))))))

@@ -41,6 +41,10 @@
   redirect's :max was spent."
   5)
 
+(def exit-stopped
+  "The run was stopped on request, as the shell reports Ctrl+C."
+  130)
+
 (def cli-options
   [["-h" "--help" "Show this help"]
    ["-v" "--version" "Show program version"]
@@ -302,6 +306,8 @@
                  worktree (assoc :stdout (str "worktree: " (:path worktree)
                                               (some->> (ui-model/squash-command worktree)
                                                        (str "\nsquash: ")))))
+      :stopped {:exit-code exit-stopped
+                :stderr "Run stopped; run the pipeline again to resume."}
       :problems {:exit-code exit-problem
                  :stderr (str "Error: cannot run pipeline:\n"
                               (str/join "\n" (map problem-line problems)))}

@@ -241,3 +241,38 @@
       (is (= [] (:events (get!))))
       (spit rec (str (pr-str {:entry :attempt :step 0}) "\n") :append true)
       (is (= [{:kind :raw :text "tail"}] (:events (get!)))))))
+
+(defn- hold-lock! [root pid]
+  (let [dir (io/file root ".switchfield/main")]
+    (.mkdirs dir)
+    (spit (io/file dir "lock") (pr-str {:pid pid :host (runner/hostname) :since "x"}))
+    (str dir)))
+
+(deftest stop-writes-the-stop-file
+  (with-server [s root]
+    (let [dir (hold-lock! root (.pid (java.lang.ProcessHandle/current)))]
+      (is (= [200 {:stopping true}] (call s "POST" "/api/run/stop" :body {:branch "main"})))
+      (is (.exists (runner/stop-file dir))))))
+
+(deftest stop-without-a-running-run
+  (with-server [s root]
+    (let [stop #(call s "POST" "/api/run/stop" :body {:branch "main"})
+          dir  (str root "/.switchfield/main")]
+      (is (= [409 {:error :not-running}] (stop)))
+      (hold-lock! root 999999999)
+      (is (= [409 {:error :not-running}] (stop)))
+      (is (not (.exists (runner/stop-file dir)))))))
+
+(deftest a-stopped-child-is-not-a-failure
+  (doseq [exit [130 143]] ; the Stop button or Ctrl+C; kill
+    (testing exit
+      (let [root (project)
+            java (io/file root "stopped.sh")
+            _    (spit java (str "#!/bin/sh\nexit " exit "\n"))
+            _    (.setExecutable java true)
+            s    (server/start! {:root root :cli-args ["--spec" "x.md"] :port 0 :java (str java)})]
+        (try
+          (call s "POST" "/api/run" :body {:branch "main" :pipeline :development})
+          (Thread/sleep 1500)
+          (is (not (contains? (second (call s "GET" "/api/run")) :child)))
+          (finally ((:stop s))))))))
