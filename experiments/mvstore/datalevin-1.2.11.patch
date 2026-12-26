@@ -1,0 +1,78 @@
+--- a/datalevin/db.clj
++++ b/datalevin/db.clj
+@@ -1304,26 +1304,31 @@
+              (slice store :eav (datom e0 nil nil) (datom emax nil nil))]))))) ; _ _ _
+ 
+   (-search-tuples
+-    [_ pattern]
+-    (let [[e a v _] pattern]
+-      (when (nil? e) (vld/validate-indexed-attr (schema store) a))
+-      (wrap-cache
+-        store [:search-tuples e a v]
+-        (if (content-search? store a v)
+-          (content-search-tuples store e a v)
+-          (case-tree
+-            [e a (some? v)]
+-            [(when (if (cd/custom-type? (:db/valueType ((schema store) a)))
+-                     (seq (fetch store (d/datom e a v)))
+-                     (populated? store :eav (d/datom e a v) (d/datom e a v)))
+-               (rel/single-tuples (object-array [e a v]))) ; e a v
+-             (s/ea-tuples store e a) ; e a _
+-             (s/ev-tuples store e v)  ; e _ v
+-             (s/e-tuples store e) ; e _ _
+-             (s/av-tuples store a v) ; _ a v
+-             (s/a-tuples store a) ; _ a _
+-             (s/v-tuples store v) ; _ _ v
+-             (s/all-tuples store)]))))) ; _ _ _
++    [this pattern]
++    (if (= :mvstore-experiment (:backend (opts store)))
++      (let [out (FastList.)]
++        (doseq [^Datom datom (-search this pattern)]
++          (.add out (object-array [(.-e datom) (.-a datom) (.-v datom)])))
++        out)
++      (let [[e a v _] pattern]
++        (when (nil? e) (vld/validate-indexed-attr (schema store) a))
++        (wrap-cache
++          store [:search-tuples e a v]
++          (if (content-search? store a v)
++            (content-search-tuples store e a v)
++            (case-tree
++              [e a (some? v)]
++              [(when (if (cd/custom-type? (:db/valueType ((schema store) a)))
++                       (seq (fetch store (d/datom e a v)))
++                       (populated? store :eav (d/datom e a v) (d/datom e a v)))
++                 (rel/single-tuples (object-array [e a v]))) ; e a v
++               (s/ea-tuples store e a) ; e a _
++               (s/ev-tuples store e v)  ; e _ v
++               (s/e-tuples store e) ; e _ _
++               (s/av-tuples store a v) ; _ a v
++               (s/a-tuples store a) ; _ a _
++               (s/v-tuples store v) ; _ _ v
++               (s/all-tuples store)])))))) ; _ _ _
+ 
+   (-first
+     [db pattern]
+--- a/datalevin/query/optimizer/plan_build.clj
++++ b/datalevin/query/optimizer/plan_build.clj
+@@ -1995,7 +1995,9 @@
+                   ;; The shared info holder identifies this open environment,
+                   ;; and survives mark-write/transfer. Do not retain a writer
+                   ;; or a closed environment through a cached plan.
+-                  (WeakReference. (i/kv-info (.-lmdb ^Store store)))
++                  (WeakReference. (if (instance? Store store)
++                                    (i/kv-info (.-lmdb ^Store store))
++                                    store))
+                   (i/schema store) (i/opts store) (db/runtime-opts database)
+                   (udf/generation (db/udf-registry database)))))
+ 
+@@ -2004,7 +2006,9 @@
+   (let [store (.-store database)]
+     (and (not (i/closed? store))
+          (identical? (.get ^WeakReference (.-owner saved))
+-                      (i/kv-info (.-lmdb ^Store store)))
++                      (if (instance? Store store)
++                        (i/kv-info (.-lmdb ^Store store))
++                        store))
+          (identical? (.-schema saved) (i/schema store))
+          (identical? (.-opts saved) (i/opts store))
+          (identical? (.-runtime-opts saved) (db/runtime-opts database))

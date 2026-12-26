@@ -1,0 +1,88 @@
+#+title: MVStore experiment results
+
+* Tested configuration
+
+- Branch: =codex/datalevin-mvstore-experiment=.
+- Switchfield base revision: =88806ca=.
+- Datalevin: =1.2.11=, from the dependency JAR pinned by Switchfield.
+- H2: =2.3.232=, MVStore directly; no SQL layer.
+- Clojure: =1.12.6=.
+- Host: Linux x86-64, OpenJDK =21.0.13.1=.
+
+* Compatibility result
+
+The unchanged persistence suite and the entire runner suite passed:
+
+#+begin_example
+Testing selfdidactic.state-test
+Testing selfdidactic.runner-test
+
+Ran 75 tests containing 410 assertions.
+0 failures, 0 errors.
+Library audit: only JVM libraries loaded
+#+end_example
+
+This covers stage/cursor atomicity, rejected transactions leaving state unchanged,
+close/reopen persistence, run history, durable interval input, finding acknowledgement,
+checkpoint replay, resume skipping completed stages, worktree rollback, invalidated
+checkpoints, restart, interrupted stage commits, stopping and subsequent resume.
+
+A preceding development run of the same suites also passed with the same totals.
+The final runner additionally recorded the storage operations reached by the tests:
+
+#+begin_example
+:a-size :av-size :ave-tuples-list :close :closed? :db-name :dir
+:e-datoms :ea-first-datom :init-max-eid :last-modified :load-datoms
+:max-tx :opts :populated? :rschema :schema :set-schema :start-sampling
+#+end_example
+
+The initial insert/query/pull/reopen smoke test also passed using Datalevin's real
+transaction preparation, Datalog evaluator and pull implementation.
+
+* Native library evidence
+
+The stripped classpath contained no dependency JAR entries matching the native
+library extensions checked by the runner; 76 resources were removed.
+
+An unmodified Datalevin JVM using those same stripped dependencies failed as expected:
+
+#+begin_example
+java.lang.UnsatisfiedLinkError no jniDTLV in java.library.path: .../empty-libraries
+java.lang.UnsatisfiedLinkError Could not find jniDTLV in class, module, and library paths.
+Native control: :native-unavailable
+#+end_example
+
+Successful library loads in both the control and test JVMs were limited to
+=libjsvml.so= and the JDK's =libnio.so=, =libzip.so=, =libjimage.so= and =libnet.so=.
+No Datalevin/LMDB, Zstd or vector-index native library was loaded.
+
+The development run's evidence remains in =/tmp/switchfield-mvstore-final/=,
+including =tests.log=, =tests-result.edn=, =control.log=,
+=loaded-libraries.json= and both native-library logs. These are disposable local
+artifacts; [[file:README.org][the experiment runner]] regenerates them.
+
+* What the experiment established
+
+Datalevin's query and transaction logic can support Switchfield's current persistence
+workload over a JVM storage implementation. It required an =IStore= implementation,
+two source-level compatibility changes and an MVStore transaction boundary.
+Changing only a dependency or storage constructor was insufficient.
+
+An early query failed because the optimizer's plan-cache owner cast every store to
+the native =Store=. The generic tuple search had a second direct native assumption.
+Both need explicit backend-neutral paths. Another early failure showed that allocating
+schema entries for undeclared attributes belongs in the replacement storage write path;
+otherwise pull encounters datoms whose attributes have no allocated IDs.
+
+The probe stores schema, datoms and allocation counters in a single committed snapshot,
+so the tested stage and cursor updates retain their atomic behavior. It avoids compression
+entirely; it does not need a Zstd validation change to run this workload.
+
+* What remains unproven
+
+This is a successful feasibility experiment, not a drop-in JVM edition of Datalevin.
+Whole-database serialization and linear scans need replacement or measurement before
+using this design for substantial histories. Only the operations exercised above have
+integration coverage. The remaining protocol surface, crash/power-loss recovery,
+multiple processes, migration from existing LMDB files and other target operating
+systems still need deliberate work. See [[file:README.org][the experiment boundaries]].
