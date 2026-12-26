@@ -183,16 +183,18 @@
         (reply 404 {:error :not-found})))))
 
 (defn- static
-  "Classpath resource for GET /, /style.css and /js/*, else nil."
+  "Classpath resource for the page, stylesheet, brand image and /js/*, else nil."
   [path]
   (when-let [rel (cond (= "/" path) "index.html"
                        (= "/style.css" path) "style.css"
+                       (= "/brand-circuit.png" path) "brand-circuit.png"
                        (and (str/starts-with? path "/js/") (not (str/includes? path ".."))) (subs path 1))]
     (io/resource (str "public/" rel))))
 
 (defn- content-type [path]
   (cond (str/ends-with? path ".js") "text/javascript"
         (str/ends-with? path ".css") "text/css"
+        (str/ends-with? path ".png") "image/png"
         :else "text/html"))
 
 (defn- send! [^HttpExchange ex status ^bytes bs type]

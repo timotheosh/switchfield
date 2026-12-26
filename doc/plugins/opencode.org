@@ -76,7 +76,7 @@ skill only if its =SKILL.md= has a =description= in its frontmatter. An explicit
 To write the profile files ahead of a run, or to check them in, use
 =switchfield --pipeline NAME --generate-agents=. It writes the files for every
 agent in the pipeline into the checkout without running it. =--existing overwrite|skip|ask= chooses what happens to files already there (default
-=overwrite=). See [[file:../../README.org#generating-agent-profiles][Generating agent profiles]].
+=overwrite=). See [[file:../manual.org#generating-agent-profiles][Generating agent profiles]].
 
 ** How it runs
 :PROPERTIES:
@@ -84,7 +84,7 @@ agent in the pipeline into the checkout without running it. =--existing overwrit
 :END:
 
 By default the agent's working directory is the run's own git worktree (see
-[[file:../../README.org#run-worktrees][Run worktrees]]), not your checkout; with =--no-worktree= it is
+[[file:../manual.org#run-worktrees][Run worktrees]]), not your checkout; with =--no-worktree= it is
 the project root.
 
 The command is =opencode run --standalone --format json --thinking [-m model] [extra-params]=.
@@ -102,7 +102,7 @@ step, and it cannot see changes outside the repository or to ignored paths.
 Treat =--auto= accordingly.
 
 ** Live output
-The [[file:../../README.org#live-view][live view]] shows messages, thoughts and
+The [[file:../manual.org#live-view][live view]] shows messages, thoughts and
 tool calls, each when its block is complete rather than word by word. A tool
 call and its result arrive together, after the tool has run. Thoughts need a
 model with reasoning turned on, usually by a variant on the model name, such as

@@ -70,7 +70,7 @@ name.
 :END:
 
 By default the agent's working directory is the run's own git worktree (see
-[[file:../../README.org#run-worktrees][Run worktrees]]), not your checkout; with =--no-worktree= it is
+[[file:../manual.org#run-worktrees][Run worktrees]]), not your checkout; with =--no-worktree= it is
 the project root.
 
 The command is =hermes chat --query-file - --format stream-json --yolo
@@ -96,7 +96,7 @@ automatically, as the earlier =-z= mode did. To restore that, add
 #+end_src
 
 ** Live output
-The [[file:../../README.org#live-view][live view]] shows messages, tool calls,
+The [[file:../manual.org#live-view][live view]] shows messages, tool calls,
 tool results and the final reply. Hermes does not send thoughts in this format.
 
 ** Exit codes

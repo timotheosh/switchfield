@@ -64,7 +64,13 @@ main ul > li { display:flex; gap:.5rem; align-items:center; padding:.45rem .7rem
 
 /* header + theme switch */
 .top { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; margin-bottom:1rem; }
-.top h1 { flex:1; margin:0; overflow-wrap:anywhere; }
+.top h1 { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; flex:1; min-width:0; margin:0; overflow-wrap:anywhere; }
+/* Fixed brand colors keep the artwork intact across light and dark themes. */
+.brand { display:inline-flex; align-items:center; flex-shrink:0; padding:0 .25rem 0 .6rem; border-radius:6px; background:#fff; color:#19272d; }
+.brand-name { font-weight:750; letter-spacing:-.04em; white-space:nowrap; }
+.brand-switch { color:#19272d; }
+.brand-field { color:#007ba8; }
+.brand-circuit { display:block; width:48px; height:48px; object-fit:contain; margin-left:.3rem; }
 .theme { display:inline-flex; align-items:center; gap:.4rem; color:var(--muted); font-size:.9em; white-space:nowrap; }
 /* Shared HTML dropdowns avoid platform-native popup colors. */
 .dropdown { position:relative; display:inline-block; vertical-align:middle; min-width:0; max-width:100%; color:var(--fg); font-weight:normal; }

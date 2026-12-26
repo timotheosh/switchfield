@@ -139,7 +139,12 @@
     [:main
      [:div.top
       [navigation tab view]
-      [:h1 "switchfield" (when (:branch view) [:span.muted (str " " (:branch view))])]
+      [:h1
+       [:span.brand
+        [:span.brand-name
+         [:span.brand-switch "switch"] [:span.brand-field "field"]]
+        [:img.brand-circuit {:src "/brand-circuit.png" :alt "" :width 48 :height 48}]]
+       (when (:branch view) [:span.muted (:branch view)])]
       [theme-select]]
      (when-let [{:keys [msg yes]} (:confirm @state/app)]
        [:div.node {:role "alertdialog"}

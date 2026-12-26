@@ -62,6 +62,19 @@
     (is (= 404 (first (call s "GET" "/api/log?path=nope.log"))))
     (is (= 404 (first (call s "GET" "/nothing"))))))
 
+(deftest header-brand-image
+  (with-server [s _]
+    (let [request (-> (HttpRequest/newBuilder
+                      (URI. (str "http://127.0.0.1:" (:port s) "/brand-circuit.png")))
+                     (.GET) (.build))
+          response (.send (HttpClient/newHttpClient) request (HttpResponse$BodyHandlers/ofByteArray))
+          image (javax.imageio.ImageIO/read (java.io.ByteArrayInputStream. (.body response)))]
+      (is (= 200 (.statusCode response)))
+      (is (= "image/png" (.orElse (.firstValue (.headers response) "Content-Type") "")))
+      (is (some? image) "The browser receives a decodable image"))
+    (is (= 404 (first (call s "GET" "/switchfield.png")))
+        "Other classpath images remain private")))
+
 (deftest bad-requests-are-400
   (with-server [s _]
     (is (= [400 {:error :missing-path}] (call s "GET" "/api/log")))

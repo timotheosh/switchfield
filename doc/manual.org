@@ -1,0 +1,721 @@
+* Switchfield manual
+
+Detailed configuration and execution reference. For an introduction and first
+run, see the [[file:../README.org][README]].
+
+** Options
+:PROPERTIES:
+:CUSTOM_ID: options
+:END:
+#+begin_example
+-h, --help             Show help for using the program
+-v, --version          Show the program version
+-s, --spec PATH        Path to a Markdown or Org specification document
+-c, --config PATH      path to toml config file
+    --validate         validate configuration and print it in edn format
+    --pipeline NAME    run the named pipeline from the branch's timetable
+    --generate-agents  with --pipeline: write the pipeline's agent profile files, without running
+    --existing MODE    with --generate-agents: overwrite (default), skip, or ask about each existing agent file
+    --force-unlock     clear a stale run lock before running
+    --[no-]worktree    run in a new git worktree (the default), or in place
+    --restart          DESTRUCTIVE: discard the unfinished run's progress and the uncommitted work in its working tree, and start over from the first step (history is kept)
+    --allow-dirty      start although the checkout has uncommitted changes
+    --no-progress      no progress line on the terminal (log output is unchanged)
+    --headless         serve the web UI on 127.0.0.1 and block without opening a desktop window
+    --port PORT        with --headless: the port to listen on (default 7777)
+#+end_example
+
+Help takes precedence over every other option (even with an unreadable
+=--config=). Version takes precedence over everything except help.
+
+- =-c, --config PATH= reads the TOML file at PATH. When omitted, the
+  =switchfield.toml= resource on the classpath is used (bundled in
+  =resources/= and in the uberjar); a missing default resource is an empty
+  configuration, but a missing explicit =-c= file is an error.
+- =--validate= reads the effective specification path (from =--spec= or the
+  config file) to confirm it exists, has a supported format, and is
+  readable, then prints the configuration. Errors name the path and where it
+  came from.
+
+*** Remote execution state
+:PROPERTIES:
+:CUSTOM_ID: remote-execution-state
+:END:
+Local Datalevin storage in =.switchfield/<branch>/db/= remains the default.
+To keep execution state on a Datalevin server, add its database URI to your
+TOML configuration:
+
+#+begin_src toml
+spec = "/path/to/specification.md"
+plugin = "opencode"
+
+[datalevin]
+uri = "dtlv://runner:password@db-host:8898/switchfield"
+#+end_src
+
+#+begin_example
+$ java -jar switchfield.jar --config remote.toml --pipeline development
+$ java -jar switchfield.jar --config remote.toml --headless
+#+end_example
+
+The headless UI passes the config file to each child run. URL-encode reserved
+characters in the username and password. The database account must be able to
+open the database, install its schema and transact. Keep the config file
+private; displayed configuration redacts URI credentials. Use a trusted
+network or an SSH tunnel for Datalevin traffic.
+
+Remote history is scoped by hostname and the canonical branch-state directory.
+Different checkouts, branches and machines can use the same database without
+resuming one another's runs. Renaming the host or moving the checkout changes
+that scope. Locks, Git worktrees, step logs and the UI's run records stay local;
+remote storage does not move a running pipeline between machines.
+
+Switchfield does not copy existing local history to the server. Remove the
+=datalevin= section to select local storage again. Remote errors stop the run
+without switching stores; a disconnected transaction may already have committed,
+so the next invocation reads saved state before deciding what to resume.
+
+Use a server compatible with Switchfield's Datalevin 1.2.11 client.
+The server still requires Datalevin's native libraries. Remote clients use
+uncompressed connections and include a compatibility fix for Datalevin 1.2.11's
+unconditional Zstd validation, allowing CLI/headless operation without loading
+Datalevin or Zstd native libraries. JavaFX desktop support remains separate;
+the released JARs are still packaged for their listed platforms.
+
+** Timetable
+:PROPERTIES:
+:CUSTOM_ID: timetable
+:END:
+A timetable describes what Switchfield runs: harnesses, agents, skills,
+prompts, and pipelines. It is written as EDN maps in any number of files.
+The files together form *one logical timetable*; file names and boundaries
+carry no meaning. The example files in =resources/timetable= (an opencode
+pipeline with its prompt files) split it by root key, but a single
+=switchfield.edn= works equally well, as does any grouping (=common.edn=,
+=clojure.edn=, =development.edn=). To try the example, copy that directory to
+=.switchfield/= (shared by every branch); prompt and skill paths are relative to
+the directory they are found in. The
+harness plugins are documented in [[file:plugins/opencode.org][opencode]],
+[[file:plugins/hermes.org][hermes]] and [[file:plugins/kiro.org][kiro]];
+to add another, see [[file:plugins/writing-a-plugin.org][Writing a plugin]].
+
+Load a directory with =selfdidactic.timetable/load-dir=: it reads every
+=*.edn= file in sorted name order, merges them, and validates the result.
+
+*** Repo-wide timetable and per-branch overrides
+A pipeline is defined once for the whole repository: put the fragments in
+=.switchfield/=. A branch may add =*.edn= fragments to =.switchfield/<branch>/=;
+they are merged on top of the shared ones (same rules as below), so a branch
+overrides only the keys it names. Prompt and skill paths are looked up in the
+branch directory first, then in =.switchfield/=. =selfdidactic.timetable/load-dirs=
+does the layered load. The branch directory also holds that branch's run state
+(=lock=, =runs/=, =logs/=, =db/=, the Datalevin database of execution state), and is created on the first run if it does not exist.
+
+*** Merging
+Fragments are merged recursively. When both values are maps they merge;
+otherwise the later value replaces the earlier one. Vectors are replaced,
+never concatenated, and a later =nil= replaces a map.
+
+#+begin_example
+;; base.edn                          ;; override.edn
+{:agents                             {:agents
+ {:reviewer                           {:reviewer
+  {:harness :opencode                  {:model "openrouter/~anthropic/claude-sonnet-latest"}}}}
+   :model "openrouter/~deepseek/deepseek-flash-latest"
+   :writes []}}}
+
+;; merged
+{:agents
+ {:reviewer {:harness :opencode
+             :model "openrouter/~anthropic/claude-sonnet-latest"
+             :writes []}}}
+#+end_example
+
+Because load order decides conflicts, numeric prefixes make a handy
+override convention: =00-base.edn=, =10-clojure.edn=, =90-local.edn=.
+
+*** Validation
+Only the merged timetable is validated (with clojure.spec); a single file
+may hold any partial slice. The root keys are a closed set, so an unknown
+key such as =:agent= is reported:
+
+| Root         | Required | Contents                                          |
+|--------------+----------+---------------------------------------------------|
+| =:harnesses= | no       | name → ={:command string ...}= (extra keys allowed) |
+| =:agents=    | no       | name → ={:harness kw :model string :prompt kw ...}= (=:skills=, =:writes=, ... below) |
+| =:prompts=   | no       | name → ={:path string}=                             |
+| =:pipelines= | yes      | name → ={:steps [{:agent kw ...} or {:command {:args [...]} ...} ...]}=, at least one step |
+| =:skills=    | no       | name → ={:path string}=                             |
+
+Only =:pipelines= is required. A pipeline of =:command= steps needs no agents,
+harnesses or prompts; an agent step that names an agent, harness or prompt the
+timetable lacks is reported per pipeline (=:unknown-agent=, =:unknown-harness=,
+=:unknown-prompt=) before it runs.
+
+Validation is structural only: references between sections (an agent's
+harness, its prompt) are not checked. A failure throws =ex-info= whose
+data lists the =:problems=.
+
+** Running a pipeline
+:PROPERTIES:
+:CUSTOM_ID: running-a-pipeline
+:END:
+#+begin_example
+$ java -jar /path/to/switchfield.jar --spec spec.md --pipeline development
+#+end_example
+
+The timetable is read from =<project root>/.switchfield/=, then overridden by
+=<project root>/.switchfield/<branch>/= (the branch name has =%= and =/=
+percent-encoded, so =feat/x= is =feat%2Fx=). Prompt and skill paths are
+relative to the directory that holds them, the branch's winning. Steps run in order (except
+[[#concurrent-steps][concurrent steps]]); each agent
+runs in the project root with its prompt file followed by the specification.
+The agent harness is chosen by the =plugin= key of =switchfield.toml=.
+
+An agent's =:writes= is a vector of directory prefixes (=["src/"]=).
+Omitting it grants no write permission, just like =:writes []=; agents with
+=:must-change true= must declare =:writes=.
+Sequential steps may share write prefixes; overlap is checked only within
+the same concurrent group.
+Anything not claimed by an agent is writable by none, and =.switchfield/= is
+owned by the runner. Before and after each step the runner snapshots the
+working tree by content; a change outside the agent's =:writes=, or any
+change to HEAD, refs or the index, rolls back the whole step and re-runs the
+agent with the violations in its prompt, up to =:max-violation-retries=
+(default 2). Optional agent keys: =:must-change=, =:timeout-ms=,
+=:expects :findings=.
+
+A harness's =:command= is the program it runs: a name on the PATH of the
+process that starts the run, or the path of an executable (a leading =~/= is your
+home directory). In the UI you can edit it for any harness, built-in ones
+included (their other settings are read-only, and clearing the field restores
+the default), and the desktop window has a *Browse…* button. A harness whose
+command is not found is marked, and cannot be chosen for an agent.
+
+A step may instead be ={:command {:args ["mvn" "test"] :artifact "target/x.jar"}}=
+(optional =:timeout-ms= on the step): the runner runs the argv in the working
+directory with no agent. A non-zero exit or timeout fails the step. With an
+=:artifact= (a relative path), the step also fails when that path does not
+exist afterwards; without one, a zero exit is success. There are no =:writes=,
+so only the git tamper check applies, and the step is never retried.
+
+An =:artifact= is a file path /or/ a stream to capture, never both: =:stdout=,
+=:stderr= or =:both= (interleaved as =2>&1=) saves the
+full output to =.switchfield/<branch>/logs/<run-id>/step-<n>.log= (path in the
+attempt's =:log=). When the step fails, its verdict also carries
+=:output=, the clipped text (={:exit-code n :output "..."}=). =:capture-max= is a character count: a
+negative number keeps the last n characters (default =-8000=), a positive one
+the first n; on success there is no verdict.
+
+*** Concurrent steps
+:PROPERTIES:
+:CUSTOM_ID: concurrent-steps
+:END:
+Adjacent agent steps marked =:concurrent true= run at the same time; the run
+goes on when all of them have finished:
+
+#+begin_src clojure
+{:agent :correctness-reviewer :concurrent true
+ :verdict :findings :redirect {:agent :implementer}}
+{:agent :maintainability-reviewer :concurrent true
+ :verdict :findings :redirect {:agent :implementer}}
+#+end_src
+
+Concurrent agents share one working tree, so a change cannot be attributed to
+one of them. None of them may write: an agent used in a concurrent step must
+omit =:writes= or declare =:writes []=, or the pipeline has the problem =:concurrent-writes= and
+nothing runs. The check while running is the usual one for =:writes []=. The
+group is snapshotted once; if anything changed (or HEAD, refs or the index),
+every member is rolled back together and re-run with the violations in its
+prompt, up to the smallest =:max-violation-retries= among them. Each member has
+its own entry in the run record, carrying the same violations.
+
+If a member crashes or times out the step fails (exit 3), but violations take
+precedence (exit 4). A command step cannot be concurrent. A redirect that
+targets a concurrent step replays the whole group.
+
+Concurrent reviewers may redirect to different earlier steps. The runner
+waits for every member, collects all findings, and redirects once to the
+earliest target among the reviewers reporting issues. That redirect counts
+against each reporting reviewer's =:max=; passing reviewers consume no
+allowance. If any reporting reviewer has exhausted its allowance, the run
+stops with exit 5 and keeps all results. If a member fails, the run stops
+without redirecting from a partial review.
+
+Findings wait for their target step in Datalevin. Before launching a step,
+the runner opens an execution interval and attaches all its pending findings
+in one transaction. An interval succeeds when its execution completes and
+its result is saved, including a review that reports issues. Success
+acknowledges only that interval's attached findings; failure leaves them
+pending. A retry opens a new interval. Prompts label findings with their
+reviewer and source interval, and ask the agent to check whether they still
+apply after earlier repairs. Existing group-level resume, replay and restart
+behavior is unchanged; feedback is restored with the execution checkpoint.
+
+*** Verdicts and redirects
+Set =:expects :findings= on every reviewing agent. An agent's answer is read
+from the events its harness prints (see [[#live-view][Live view]]), and output
+lines the plugin does not understand are not part of the answer. When no answer
+at all can be read, a step with =:redirect= or an agent with =:expects= fails
+(exit 3) and the message names the kept output file. When only /part/ of the
+output is unreadable, the findings block can be missing from what was read: a
+step with only =:redirect= then sees no findings and passes, while
+=:expects :findings= rejects the missing block and retries the agent.
+
+A step can send the run back to an earlier agent:
+
+#+begin_src clojure
+{:agent :reviewer
+ :verdict :findings            ; optional; defaults to :findings
+ :redirect {:agent :test-writer
+            :verdict not-empty? ; optional; also =some?=
+            :max 2}}            ; optional, default 2
+#+end_src
+
+The verdict of an agent step is the =:verdict= key of its output, defaulting
+to =:findings= when the key is omitted. A blank Verdict key in the editor
+omits the key from EDN. Of a command
+step it is nil on success and ={:exit-code n}= or ={:missing-artifact path}=
+when it exits non-zero or lacks its =:artifact= (a timeout or launch failure
+is still a failed step, exit 3). When the =:redirect= predicate holds for the
+verdict (default =not-empty?=), the run jumps to the nearest earlier step run
+by =:redirect :agent=, gives it the verdict in its prompt, and replays every
+step from there through the reviewer. After =:max= redirects of one step the
+run ends with exit 5. Violations are handled first; a step without =:redirect=
+fails as before.
+
+Success is silent apart from the worktree path. Every run appends to
+=.switchfield/<branch>/runs/<run-id>.edn= (header, each attempt, terminal
+entry). A =lock= file in the branch directory stops concurrent runs of that
+branch; a lock whose process is dead is reported as stale and cleared only by
+=--force-unlock=. Ctrl+C, =kill= and the UI's Stop button stop a run cleanly: the
+agents are killed, the lock is released, and running the pipeline again resumes
+it. Runs on different branches of one repository are not
+stopped, but they share the repository's refs: one run's new branch looks like
+git tampering to the other, which rolls it back (deleting it). Do not run them
+at the same time.
+
+*** How a step is checked
+Before anything runs, the orchestrator:
+
+1. merges every timetable fragment into one timetable;
+2. collects the =:writes= of every agent the pipeline uses into one sorted
+   /writes list/;
+3. creates any directory in that list that does not exist (listed as
+   =:created-dirs= in the run record's header). A prefix that names an existing
+   file is a problem, not a directory to create.
+
+Then, for each step (and for each retry of it):
+
+4. it snapshots the whole working tree by content, and records a tree hash for
+   each directory in the writes list (=:writes-trees=, nil for an empty or
+   missing directory);
+5. the agent runs. Afterwards the orchestrator checks that nothing changed
+   outside the agent's own =:writes=: other agents' directories and paths nobody
+   claims (=deps.edn=, =resources/=, CI config) included;
+6. if anything unauthorized changed, it rolls back the whole step, the
+   authorized changes too, and re-runs the agent with the reasons in its
+   prompt, up to =:max-violation-retries=;
+7. otherwise the step's changes stay, its snapshot becomes the baseline for the
+   next agent, and the next agent runs.
+
+Git cannot see an empty directory, so the orchestrator recreates any writes
+directory an agent removed or a rollback pruned; integrity of a directory means
+its files.
+
+*** Generating agent profiles
+:PROPERTIES:
+:CUSTOM_ID: generating-agent-profiles
+:END:
+#+begin_example
+$ java -jar /path/to/switchfield.jar --pipeline development --generate-agents
+#+end_example
+
+Plugins that use native agent profiles (kiro, opencode) normally write them
+at the start of each step. =--generate-agents= writes the profile of every
+agent the named pipeline uses into the project root and exits without running
+anything: no worktree, lock or run record. It prints the paths written, and
+writes nothing for a plugin without profiles. It requires =--pipeline= and
+reads the same timetable and =plugin= setting as a run. The files are the
+same ones a run would write, so they can be committed or hand-edited ahead
+of time.
+
+=--existing MODE= says what to do with a profile file that already exists:
+
+- =overwrite= (the default) replaces every file.
+- =skip= keeps existing files and leaves them out of the output.
+- =ask= prompts =<path> exists. Overwrite? [y/N]= on stderr for each existing
+  file; only =y= or =yes= overwrites.
+
+Note that a normal run still refreshes its own profile before each launch.
+
+*** Resuming and restarting a run
+:PROPERTIES:
+:CUSTOM_ID: resuming-and-restarting-a-run
+:END:
+Datalevin owns execution state; git owns the work products. By default, each branch keeps
+a Datalevin database in =.switchfield/<branch>/db/= (or its own scope in the
+configured remote database) with every run, the stages
+it completed, a fingerprint of what each stage depended on, and the git tree
+each stage left behind. A stage's completion and the run's position are
+committed in one transaction, so a crash never leaves them disagreeing.
+
+There is no run id to pass. The branch's latest run that did not succeed
+(interrupted, or ended in exit 3, 4 or 5) is the /unfinished run/, and running
+the pipeline again resumes it. Before dispatching anything, switchfield
+reconciles the saved state with the work dir:
+
+- A completed stage is skipped only if its fingerprint (its steps, agents,
+  harnesses, prompt texts and the specification) is unchanged /and/ the tree it
+  left behind still exists in git. The first stage that fails either test is
+  run again, together with every stage after it.
+- The work dir is then reset to the output of the last stage that was kept,
+  removing the partial work of whatever was interrupted (only the work dir is
+  touched; refs, HEAD, the index and the main checkout are not).
+- A run that used a worktree must be resumed with a worktree, and one that ran
+  in place in place (=--[no-]worktree=); otherwise it is a problem.
+
+The run record's header says =:resumed? true= and lists =:skipped-stages=.
+Git drops unreachable objects after about two weeks (=gc.pruneExpire=); a saved
+stage whose tree is gone is simply run again, and a run whose baseline is gone
+reports =:saved-state-lost= and needs =--restart=.
+
+#+begin_warning
+=--restart= is destructive. It discards the unfinished run's progress and
+resets its working tree to the state the run started from: the run's branch
+goes back to the commit it started from, so the stage commits are dropped (they
+stay in the reflog for a while), every uncommitted and untracked change there is
+deleted, including the work of stages that had already completed, and every
+stage (and agent) runs again. Commit or copy
+anything you want to keep first; with =--no-worktree= that working tree is
+your project root. Execution history in Datalevin and the run records are kept
+(the old run is marked superseded); the main checkout is not touched in
+worktree mode. Without an unfinished run it does nothing special.
+#+end_warning
+
+*** Run worktrees
+By default each run happens in its own git worktree, so agents never touch
+your checkout:
+
+- The worktree is =<repo root>/.switchfield/worktrees/<branch>-<run-id>= (the
+  branch is encoded as above), on a new branch =switchfield/<branch>/<run-id>=
+  started from =HEAD=. The run id is generated.
+- Agents run with the worktree as their directory; every snapshot, check and
+  rollback above happens there. The timetable, lock and run record stay in
+  the main checkout's =.switchfield/= (run state in =.switchfield/<branch>/=) and
+  are read and written by the orchestrator only.
+- After each stage that changed files, the runner commits those changes on the
+  run's branch, unsigned (=--no-gpg-sign --no-verify=), so a later stage can
+  never lose them; agents still may not commit. Nothing is removed. When the
+  run succeeds it prints =worktree: <path>= and a =squash:= line, a command that
+  combines the stage commits into one signed commit
+  (=git -C <path> reset --soft <base> && git -C <path> commit -S …=); the UI
+  shows the same command with a Copy button. Run it when you can answer the
+  signing prompt, then merge from there and clean up with
+  =git worktree remove <path>=. (On failure the message names the worktree
+  instead.)
+- An unfinished run's worktree is re-used when the run is resumed or
+  restarted (see [[#resuming-and-restarting-a-run][Resuming and restarting a run]]); it keeps the =HEAD= of
+  the original run, so it does not pick up newer commits.
+- Because the worktree is built from =HEAD=, agents do not see your
+  uncommitted changes (nor untracked files). A checkout with uncommitted
+  changes to tracked files is therefore a problem, listing them; =--allow-dirty=
+  skips that check but does not make agents see them. Edits under
+  =.switchfield/= do not count.
+- Turn it off with =--no-worktree= or =worktree = false= in =switchfield.toml=
+  (the flag wins); agents then run in the project root.
+
+=.switchfield/= is meant to be committed (it holds the timetable and prompts), so
+switchfield keeps a =.switchfield/.gitignore= for the volatile parts:
+=worktrees/=, =*/lock=, =*/db/= and =*/logs/=. =db/= is reserved for the
+orchestrator's own state, and =logs/= holds the output it captures: neither is
+snapshotted, watched or rolled back.
+
+During a worktree run the orchestrator also watches three things outside the
+worktree, taken before and after every attempt:
+
+| Watched                                                  | A change is                                   |
+|----------------------------------------------------------+-----------------------------------------------|
+| the runner's state, =.switchfield/<branch>/= (not =db/= or =logs/=) | out of jurisdiction: rolled back, step retried |
+| the rest of the main checkout                            | rolled back (only those paths), step retried; a patch of what was removed is kept in =.switchfield/<branch>/logs/<run>/= |
+| the shared git directory: =config=, =hooks/=, =info/=      | stops the run (exit 4); never rolled back     |
+
+Do not edit the main checkout while a run is in progress: the runner cannot
+tell your edit from the agent's, so it rolls back both (your edit survives in
+the saved patch). The git directory
+watch also applies with =--no-worktree=. None of this is a sandbox: agents run
+with =--auto= and can still write outside the repository or to ignored paths.
+
+| Exit | Meaning                                                              |
+|------+----------------------------------------------------------------------|
+|    0 | success                                                              |
+|    1 | nothing was run: configuration or pipeline problems                  |
+|    2 | usage error                                                          |
+|    3 | a valid step ran; its agent crashed, timed out or could not start    |
+|    4 | a step kept breaking its jurisdiction after its retries              |
+|    5 | a step's verdict kept redirecting the run until =:max= was spent     |
+|  130 | the run was stopped (by the UI or Ctrl+C); =kill= gives 143          |
+
+Exit =1= means no process was started: the config would not load, or the
+pipeline has problems (unknown references, bad =:writes=, a skills mismatch,
+a held lock...). Exit =3= is only for a step that passed that validation and
+then failed to run, including an agent binary that cannot be launched.
+
+When one step both breaks its jurisdiction and fails as a process,
+violations win. An attempt with violations is rolled back and retried even
+if its process also exited non-zero or timed out. If the retries run out the
+run ends with =4=, even when the last attempt also crashed. A step ends with
+=3= only when an attempt has no violations and its process did not succeed;
+a later clean attempt can still turn an earlier violation into success. The
+agent's own exit code is printed in the failure message and kept in the run
+record; it is never switchfield's exit code.
+
+*** Harness exit codes
+A crashed step is named by its harness's exit codes. Each plugin supplies
+defaults (hermes: 1 =:failed=, 130 =:interrupted=; opencode:
+1 =:error=, 130 =:interrupted=, 137 =:killed=; kiro: 1 =:error=,
+3 =:mcp-startup-failed=, 4 =:agent-not-found=, 143 =:interrupted=), and a
+harness may extend or override them in the timetable:
+
+#+begin_example
+{:harnesses {:opencode {:command "opencode"
+                        :exit-codes {137 :oom-killed}}}}
+#+end_example
+
+The reason appears in the run record and the failure message; an unlisted
+code is =:unknown=. These describe the /agent's/ exit code; switchfield's own
+exit codes are in the table above.
+
+** Web UI
+:PROPERTIES:
+:CUSTOM_ID: web-ui
+:END:
+With no arguments, Switchfield opens the UI in a JavaFX window using an
+available local port. Pipeline execution, locking and editing rules are unchanged.
+
+The packaged JAR starts through a small Java launcher: it shows the bundled
+Switchfield artwork before loading Clojure and the application. The source
+entry point also defers application loading until the image is visible. It
+closes when the project UI or picker is ready, without a fixed display delay.
+
+This needs a graphical desktop and Java 21. JavaFX is included as a
+dependency; no separate browser is needed.
+Startup opens the current Git project if its root contains a =.switchfield=
+directory. Otherwise it opens the last successfully opened project, or shows
+the project picker. If that last project is unavailable, the picker explains why.
+The picker lists recent projects by full path, newest first, and has an
+*Open folder…* button. Existing Git projects do not need a =.switchfield= directory
+to be selected manually or reopened from recents. Recents are stored in the
+user's desktop preferences and updated only after a successful open.
+
+For a folder outside any Git repository, Switchfield asks before running
+=git init= in that folder. Cancelling leaves the folder unloaded and shows a
+message. Switchfield uses the system =git= executable, not a Java Git library;
+every startup mode checks that Git can be started from =PATH= before proceeding.
+
+*Open project…* in the desktop UI opens the picker, then asks whether to use
+*This window*, *New window*, or *Cancel*. This window runs the existing save
+checks, keeps the current project intact if saving or loading fails, and
+switches the window only after the selected project loads successfully. New
+window leaves the current editor intact. There is no remembered window choice,
+duplicate-window detection, or run coordination. A startup picker opens directly
+because there is no existing project window to replace.
+
+The project picker and JavaFX confirmation dialogs follow the active
+*System*, *Light*, or *Dark* appearance. Browser =--headless= mode does not
+show this native button.
+
+Closing a project window waits for pending UI writes and draft autosave before
+stopping only its UI server. Other windows stay open. The desktop session exits
+when its last window closes. If a draft cannot be saved, the editor remains open
+and reports the error. Active runs retain the existing detached-process behavior.
+
+Desktop theme preferences survive restarts independently of the local server
+port. *System* reads the Linux appearance preference through the desktop portal,
+with GNOME/GTK fallbacks, and refreshes when the window regains focus or System
+is selected. Explicit *Light* and *Dark* choices override that preference.
+
+=java -jar switchfield.jar --headless= serves a browser UI for editing and
+running pipelines, and prints its address (default =http://127.0.0.1:7777=; change the port with
+=--port=). It is a local, single-user tool with no authentication: it binds
+=127.0.0.1= only, answers 403 to a request whose =Host= header is not
+=127.0.0.1:<port>= or =localhost:<port>=, and answers 415 to a POST whose
+=Content-Type= is not =application/edn= (400 to a malformed request). It works
+on the checkout it is started in (the git top level). The branch is read on
+every request: the page shows the branch checked out now, every API route
+answers 409 on a detached HEAD, and a change made by a page loaded on another
+branch is refused with 409; the page then reloads and says so.
+
+To use the headless UI on another repository, start the downloaded JAR from
+inside that repository; give it its own port if another UI is running:
+
+#+begin_example
+$ cd /path/to/other-repo
+$ java -jar /path/to/switchfield.jar --headless --port 7793
+#+end_example
+
+=--headless= passes only =--config=, =--spec= (relative paths made absolute) and
+=--allow-dirty= on to the runs it starts; =--headless= together with =--restart=,
+=--force-unlock=, =--validate=, =--generate-agents=, =--existing=,
+=--pipeline=, =--no-progress=, =--worktree= or =--no-worktree= is a usage error (exit 2).
+
+*** Editing
+- The Pipelines tab starts with a list of pipelines (badged repo-wide or branch
+  override, and "draft" when one exists). Opening one shows it read-only: the
+  steps as nodes, redirects as back-arrows, validation problems on the node
+  they belong to, run status, Run/Resume/Restart and the item buttons (Delete,
+  Create/Remove branch override).
+- *Edit pipeline* and *New pipeline* open an editor that works on a draft:
+  enter the pipeline name at the top of the left sidebar. The name stays
+  editable throughout editing, including for saved pipelines. A blank,
+  invalid or conflicting name blocks adding steps and saving the pipeline.
+  Click *Pipeline flow* in the sidebar to configure concurrent groups and
+  redirects, or click a step to edit it. *Add step* opens an agent or command
+  form. Reorder on the flow canvas by dragging a node's handle ⠿ or using ↑/↓.
+  There are no numbered pages or Next/Back controls. *Save* reviews the draft
+  automatically, including fragment parsing and prompt-file readability,
+  and writes it only when validation passes. Renaming preserves the latest
+  on-disk metadata while applying the draft's step edits. Problems stay in
+  the editor with links to affected steps; fix them and Save again. Successful
+  saves confirm that the pipeline passed its checks and is ready to run in
+  the main message area. If the
+  saved pipeline changed on disk, confirmation is required before overwriting
+  it. Nothing touches the fragments until validation passes and Save applies
+  the changes; *Cancel* deletes the draft after a confirmation.
+- The draft is kept in =<branch dir>/logs/drafts/<name>.edn= (kept out of git by a
+  =.gitignore= the UI creates inside =logs/drafts/=, and like the rest of =logs/= never snapshotted, watched or rolled back). It is
+  written about 3 s after the last change, and at once when you switch tabs,
+  leave the editor, Save or hide the page; a new pipeline's
+  draft is written once it has a valid name. Leaving the editor any other way
+  keeps the draft: reopen it with *Resume draft* or delete it with *Discard
+  draft*.
+- *Save* replaces the pipeline's =:steps= (a new pipeline is added whole) and
+  then deletes the draft. When its name changed, Save moves the complete
+  pipeline definition to the new name and removes the old name from each
+  fragment defining it. Renamed drafts remember the original pipeline when
+  resumed; Cancel leaves that pipeline unchanged. Replacing =:steps= loses
+  comments inside that vector; renaming reconstructs the pipeline definition
+  and loses its internal comments. Other definitions are left unchanged.
+  Saving a draft with no changes
+  writes nothing. While a run holds the lock the editor cannot be opened, and
+  if one starts while it is open its controls and *Save* are disabled; the
+  draft is still written.
+- Agents, harnesses, prompts (the path only) and skills have forms. The Raw EDN
+  tab edits the actual source fragment, never a merged timetable.
+- Each item is badged repo-wide (=.switchfield/=) or branch override
+  (=.switchfield/<branch>/=); *Remove branch override* deletes an override.
+- Saves are minimal rewrites that keep comments and formatting (outside a
+  pipeline's replaced =:steps=, see above). A change to a
+  shape the editor cannot place is refused; make it in Raw EDN.
+
+*** Running
+The run box under the pipeline's name shows the latest run and holds the
+buttons that act on it: *Run* when nothing is unfinished, *Stop run* while a
+run holds the lock, *Resume* and *Restart* for an unfinished run, and
+*Live view* whenever there is a run to look at. The live view has the same box.
+
+*Run* starts the CLI as a subprocess (via =clojure.main=, with =--no-progress=,
+and for an unfinished run in the saved run's worktree or in-place mode), so the
+lock, resume, =--restart= and exit codes 3, 4 and 5 are the command line's.
+Progress is polled from the run record =.switchfield/<branch>/runs/<run-id>.edn=;
+the child's own output goes to =.switchfield/<branch>/logs/ui-run.log=, and a
+child that exits with a non-zero code is reported with a button that shows
+that log. Stopping the UI server process leaves a running child alone (it
+ignores the SIGINT/SIGHUP sent to the terminal's process group). While a run
+is unfinished, *Run* is hidden: the CLI resumes the saved run whichever
+pipeline is selected. Run and Resume are disabled while the lock is stale. An
+unfinished run is resumed by default;
+*Stop run* (while a run holds the lock, however it was started) asks for
+confirmation in place, then has the run kill its agents and release the lock.
+*Restart* asks for confirmation first and does what =--restart= does (see the
+warning under [[#resuming-and-restarting-a-run][Resuming and restarting a run]]): it restores the work directory (the run's
+worktree, or the project root for an in-place run) to the run's starting
+snapshot, deleting files created since and discarding the work of completed
+stages and any uncommitted or untracked changes there. Gitignored files are
+left alone; run history, run records and logs are kept; refs, HEAD and the
+index are not touched, nor (for a worktree run) is the main checkout. For an in-place run,
+=.switchfield/= fragments edited since the run began are reverted too.
+
+A click on *Run*, *Resume* or *Restart* shows *Starting…* and disables those
+buttons until the run appears, the server refuses it, the started process
+exits, or 60 seconds pass.
+
+*** Live view
+:PROPERTIES:
+:CUSTOM_ID: live-view
+:END:
+When a run starts (or the page is opened during one), the Pipelines tab shows
+the live view: the pipeline's steps in a sidebar, and beside them the output of
+the running step. Choose another step in the sidebar to read its output. The
+view stays after the run ends; *Close* returns to the pipeline, and
+*Live view* reopens it, during the run or afterwards.
+
+Agent steps show what the harness reports as it arrives: messages as text, and
+thoughts, tool calls, tool results and the final reply as entries you can
+expand. Which of these appear, and how finely, depends on the harness and model
+(see each plugin's page). A line the plugin does not understand is shown as it
+is, as is the output of a command step. A step's stderr appears below once the
+step has finished. The view follows the end of the output until you scroll up
+(or clear *follow*). It keeps the last 500 entries, cuts each entry at 20,000
+characters and shows the last 20,000 characters of stderr.
+
+Each attempt's full output is kept in
+=.switchfield/<branch>/logs/<run-id>/step-<n>.<interval>.out= and =.err=,
+whether or not the UI is open. If these files cannot be created the step still
+runs, with a warning and no live view.
+
+*** Edit lock
+While a live process holds the branch's lock, editing is disabled /in the UI
+only/: the server does not enforce it, so a stale page or a run started from
+the CLI can still be edited around. A stale lock (its process is gone) is
+flagged and does not disable editing; clear it with =--force-unlock=.
+
+** Configuration
+:PROPERTIES:
+:CUSTOM_ID: configuration
+:END:
+The =selfdidactic.config= module loads a TOML file, converts it to an EDN
+map, and reads it through [[https://github.com/yogthos/config][yogthos/config]]. Only keys from the TOML file are
+used; environment variables and system properties do not affect values.
+Command-line options override the file: =--spec= replaces =spec=.
+
+=resources/switchfield.toml=:
+
+#+begin_example
+spec = "resources/sample-project/specification.md"
+#+end_example
+
+The spec path is a filesystem path relative to the working directory.
+
+A configuration is /complete/ when it has every required key (currently
+=spec=, supplied by =--spec= or =spec= in the config file). Behavior, first
+matching row wins:
+
+| Situation                                       | Result                                          |
+|-------------------------------------------------+-------------------------------------------------|
+| no arguments                                    | open the current project's UI in JavaFX          |
+| =--headless=                                     | serve the local web UI without JavaFX            |
+| missing keys and =--validate=                   | error listing the keys and how to supply them, exit 1 |
+| missing keys, other arguments                   | usage error listing the missing keys, exit 2    |
+| complete and =--validate=                       | validate the spec, print the configuration, exit 0 |
+| complete                                        | print the configuration in EDN, exit 0          |
+
+** Exit codes
+:PROPERTIES:
+:CUSTOM_ID: exit-codes
+:END:
+
+- =0=: help, version, or the configuration was displayed.
+- =1=: the config file is missing or invalid, required configuration is
+  missing under =--validate=, =--validate= could not load the
+  specification (unsupported format, unavailable, or unreadable), or a
+  pipeline could not start (unknown pipeline, timetable problems).
+- =2=: the command line is invalid, such as an unknown option, missing option
+  value, positional argument, repeated =--spec=, or missing required
+  configuration when other arguments are given. This includes
+  =--generate-agents= without =--pipeline= and an =--existing= value other
+  than =overwrite=, =skip= or =ask=.
+- =3=: a pipeline step's agent process failed, timed out or could not start.
+- =4=: a step kept violating its write jurisdiction (or tampered with git)
+  until its retries ran out.
+
