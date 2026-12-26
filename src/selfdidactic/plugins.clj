@@ -60,5 +60,5 @@
         (let [id (profile-name agent-id)]
           (-> command
               (update :argv into ["--agent" id])
-              (assoc :agent-profile (assoc (profile agent-id agent) :id id))))
+              (assoc :agent-profile (assoc (profile agent-id agent harness) :id id))))
         command))))

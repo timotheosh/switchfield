@@ -1,6 +1,7 @@
 (ns selfdidactic.plugins.kiro
   "Turn a kiro-cli harness/agent/prompt into the kiro-cli command."
   (:require [clojure.data.json :as json]
+            [clojure.string :as str]
             [selfdidactic.plugins :as plugins]
             [selfdidactic.plugins.flags :as flags]))
 
@@ -58,15 +59,34 @@
   [skills]
   (mapv #(str "skill://.kiro/skills/" (flags/arg-str %) "/SKILL.md") skills))
 
-(defn agent-profile [agent-id {:keys [model description skills]}]
-  {:directory [".kiro" "agents"]
-   :skills-directory [".kiro" "skills"]
-   :suffix ".json"
-   :contents (json/write-str
-              ;; kiro-cli ignores a profile without a name matching its file.
-              (cond-> {:name (plugins/profile-name agent-id)
-                       :model model
-                       :description (or description (str "Switchfield agent " agent-id))
-                       :prompt ""}
-                (seq skills) (assoc :resources (skill-resources skills)))
-              :escape-slash false)})
+(def ^:private allowed-tool-names
+  "--trust-tools names that allowedTools spells differently."
+  {"execute_bash" "shell"})
+
+(defn- trusted-tools
+  "Calculate the tools the harness's --trust-tools flags name."
+  [extra-params]
+  (->> (str/join " " extra-params)
+       (re-seq #"--trust-tools[= ](?!--)([^ ]+)")
+       (mapcat #(str/split (second %) #","))
+       (mapv #(get allowed-tool-names % %))))
+
+(defn agent-profile
+  "Calculate the agent's profile. kiro-cli ignores --trust-tools for it, so the
+  harness's trusted tools are repeated as its allowedTools."
+  [agent-id {:keys [model description skills]} {:keys [extra-params]}]
+  (let [trusted (trusted-tools extra-params)]
+    {:directory [".kiro" "agents"]
+    :skills-directory [".kiro" "skills"]
+    :suffix ".json"
+    :contents (json/write-str
+               ;; kiro-cli ignores a profile without a name matching its file.
+               (cond-> {:name (plugins/profile-name agent-id)
+                        :model model
+                        :description (or description (str "Switchfield agent " agent-id))
+                        :prompt ""
+                        ;; Without :tools the agent has none.
+                        :tools ["*"]}
+                 (seq skills) (assoc :resources (skill-resources skills))
+                 (seq trusted) (assoc :allowedTools trusted))
+               :escape-slash false)}))

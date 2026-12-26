@@ -1,5 +1,6 @@
 (ns selfdidactic.plugins.kiro-test
-  (:require [clojure.string :as str]
+  (:require [clojure.data.json :as json]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [selfdidactic.plugins.events :as e]
             [selfdidactic.plugins.kiro :as sut]))
@@ -55,6 +56,26 @@
   (testing "an empty-string prompt throws"
     (is (thrown? clojure.lang.ExceptionInfo
                  (sut/build-command harness {:model "m"} "")))))
+
+(defn- profile-of [extra-params]
+  (json/read-str (:contents (sut/agent-profile :impl {:model "m" :description "d"}
+                                               {:extra-params extra-params}))
+                 :key-fn keyword))
+
+(deftest agent-profile-test
+  (testing "every tool is visible; with no trust flag none is pre-approved"
+    (is (= {:name "switchfield-impl" :model "m" :description "d" :prompt "" :tools ["*"]}
+           (profile-of nil))))
+
+  (testing "allowedTools mirrors the harness's --trust-tools, and nothing more"
+    (doseq [[extra expected]
+            [[["--trust-tools=fs_read,fs_write"] ["fs_read" "fs_write"]]
+             [["--trust-tools" "fs_read,fs_write"] ["fs_read" "fs_write"]]
+             [["--trust-tools=fs_read,execute_bash"] ["fs_read" "shell"]]
+             [["--trust-tools="] nil]
+             [["--trust-all-tools"] nil]]]
+      (testing (pr-str extra)
+        (is (= expected (:allowedTools (profile-of extra))))))))
 
 (deftest exit-reasons-test
   (is (= {1 :error 3 :mcp-startup-failed 4 :agent-not-found 143 :interrupted}

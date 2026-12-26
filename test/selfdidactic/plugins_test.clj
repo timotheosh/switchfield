@@ -47,7 +47,7 @@
     (let [{:keys [directory suffix contents]} (profile "kiro")]
       (is (= [".kiro" "agents"] directory))
       (is (= ".json" suffix))
-      (is (= {:name "switchfield-reviewer" :model "m" :description "Reviews code" :prompt ""}
+      (is (= {:name "switchfield-reviewer" :model "m" :description "Reviews code" :prompt "" :tools ["*"]}
              (json/read-str contents :key-fn keyword))))
     (doseq [extra [["--agent" "custom"] ["--agent=custom"]]]
       (is (= {:argv (into ["opencode" "run" "--format" "json" "--thinking" "-m" "m"] extra) :stdin "Task"}
