@@ -83,8 +83,9 @@ The UI is currently only tested on Linux. Windows and macOS binaries are
 provided as a courtesy; their availability does not mean the UI has been tested
 on those platforms. If you encounter problems, please
 [[https://github.com/timotheosh/switchfield/issues][open an issue]] with your platform, Java version, and any error output.
-Intel macOS is not supported by the embedded Datalevin database's native
-libraries.
+The default embedded Datalevin backend's native libraries do not support Intel
+macOS. The optional [[file:doc/manual.org#local-execution-state][MVStore local backend]] avoids the database's native
+dependencies; JavaFX and the target platform still need separate testing.
 
 From inside your Git project's directory, start the local server:
 #+begin_example
@@ -298,14 +299,13 @@ from GitHub Actions.
 
 ** Roadmap
 
-*** TODO Replace Datalevin with a pure-JVM persistence solution
+*** TODO Evaluate MVStore for the default local backend
 
-Retain Datalevin for the beta. Evaluate embedded, transactional Java or Clojure
-database alternatives that do not require platform-specific native libraries or
-a separate database server. Preserve durable execution state, atomic updates,
-run history and resume semantics, and provide a migration path for existing
-Datalevin state. Verify headless operation on FreeBSD and OmniOS as well as the
-current release platforms. JavaFX desktop portability is a separate concern.
+Datalevin remains the default; MVStore is selectable for JVM-only local storage.
+Measure large-history performance and provide a migration path for existing
+Datalevin state before changing the default. Verify headless operation on
+FreeBSD and OmniOS as well as the current release platforms. JavaFX desktop
+portability is a separate concern.
 
 ** License
 :PROPERTIES:

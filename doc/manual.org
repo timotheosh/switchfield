@@ -37,6 +37,43 @@ Help takes precedence over every other option (even with an unreadable
   readable, then prints the configuration. Errors name the path and where it
   came from.
 
+*** Local execution state
+:PROPERTIES:
+:CUSTOM_ID: local-execution-state
+:END:
+Datalevin remains the default local backend. To select H2 MVStore, add this
+section to the TOML file passed with =--config=:
+
+#+begin_src toml
+[storage]
+backend = "mvstore"
+#+end_src
+
+This applies to CLI runs and to child runs launched by the browser or desktop
+UI using that config file. Remove the section, or set =backend = "datalevin"=,
+to select the default. Unknown backend names are errors. Do not combine
+=backend = "mvstore"= with a remote =datalevin.uri=.
+
+Both local backends keep execution state under =.switchfield/<branch>/db/=.
+MVStore uses =state.mv.db= and retains Datalevin's Datalog queries and transaction
+preparation without loading application native libraries. Stage/cursor commits,
+interval input, feedback, history and resume behavior are shared between backends.
+JavaFX, Git and pipeline commands have their own platform requirements.
+
+Existing history is not converted automatically. Switchfield rejects opening an
+MVStore database as Datalevin, or a Datalevin database as MVStore. To start fresh
+with another backend, stop every run using that branch and move its =db/=
+directory to a backup location first. That starts a new history; unfinished runs
+in the backup cannot be resumed with the other backend. Restore the directory
+and its matching backend to use that history again.
+
+MVStore currently serializes the complete state snapshot per transaction and
+queries datoms as a collection. It is suitable for trying JVM-only persistence,
+but large run histories need performance evaluation. It is not a general-purpose
+replacement for Datalevin's native database APIs. Local MVStore actions are
+serialized within the process; a concurrent process opening the same file fails
+on its file lock instead of silently falling back to another backend.
+
 *** Remote execution state
 :PROPERTIES:
 :CUSTOM_ID: remote-execution-state

@@ -58,6 +58,22 @@
                 "[datalevin]\nunknown = \"ignored\""]]
     (is (thrown? clojure.lang.ExceptionInfo (sut/load-config! (temp-toml text))))))
 
+(deftest local-storage-backends-are-explicit-and-validated
+  (doseq [backend ["datalevin" "mvstore"]]
+    (is (= backend (get-in (sut/load-config!
+                            (temp-toml (str "[storage]\nbackend = " (pr-str backend))))
+                           [:storage :backend]))))
+  (doseq [text ["storage = false" "[storage]" "[storage]\nbackend = 1"
+                "[storage]\nbackend = \"typo\""
+                (str "[storage]\nbackend = \"mvstore\"\n[datalevin]\n"
+                     "uri = \"dtlv://runner:secret@localhost/db\"")]]
+    (is (thrown? clojure.lang.ExceptionInfo (sut/load-config! (temp-toml text)))))
+  (is (= "datalevin"
+         (get-in (sut/load-config! (temp-toml
+                                    (str "[storage]\nbackend = \"datalevin\"\n"
+                                         "[datalevin]\nuri = \"dtlv://localhost/db\"")))
+                 [:storage :backend]))))
+
 (deftest load-config-reads-only-the-files-keys
   (let [path (temp-toml "spec = \"x.md\"\n")]
     (is (= {:spec "x.md"} (sut/load-config! path)))))

@@ -13,6 +13,10 @@
             [selfdidactic.timetable :as tt])
   (:import [java.net InetAddress]))
 
+(def ^:dynamic *backend* "datalevin")
+
+(defn- saved-store [dir] (state/local-store *backend* dir))
+
 (defn- setup!
   "A repo with a branch dir holding one prompt and no lock."
   []
@@ -25,7 +29,7 @@
 (defn- run-it!
   [{:keys [root dir]} agents steps & [extra]]
   (sut/run-pipeline!
-   (merge {:config {:plugin "fake"}
+   (assoc-in (merge {:config {:plugin "fake"}
            :timetable {:harnesses {:fake {:command "sh"}
                                   :ghost {:command "/definitely/not/here"}}
                        :agents agents
@@ -34,7 +38,7 @@
            :pipeline-name :dev
            :spec {:path "s.md" :contents "SPEC"}
            :root root :branch "main" :dir dir}
-          extra)))
+          extra) [:config :storage :backend] *backend*)))
 
 (defn- entries [result]
   (mapv edn/read-string (str/split-lines (slurp (:record result)))))
@@ -861,7 +865,7 @@
     (let [env (setup!) {:keys [agents steps]} (feedback-pipeline mixed?)
           r (run-it! env agents steps)
           at (vec (attempts r))
-          saved (last (state/runs (:dir env)))
+          saved (last (state/runs (saved-store (:dir env))))
           redirected-impl (first (filter #(and (= 1 (:step %))
                                                (str/includes? (:stdin %) "IMPL-ISSUE")) at))]
       (is (= :success (:status r)))
@@ -881,7 +885,7 @@
   (let [env (setup!) {:keys [agents steps]} (feedback-pipeline true)
         agents (assoc-in agents [:r2 :model] "cat >/dev/null; exit 3")
         r (run-it! env agents steps)
-        saved (state/unfinished-run (:dir env))]
+        saved (state/unfinished-run (saved-store (:dir env)))]
     (is (= :step-failed (:status r)))
     (is (= [0 1 2 3] (mapv :step (attempts r))))
     (is (not-any? #(= :redirect (:entry %)) (entries r)))
@@ -899,7 +903,7 @@
                              :r2 (review-agent "never-exists" "SECOND-ISSUE"))
         steps (assoc-in steps [2 :redirect :max] 3)
         r (run-it! env agents steps)
-        saved (state/unfinished-run (:dir env))]
+        saved (state/unfinished-run (saved-store (:dir env)))]
     (is (= :review-failed (:status r)))
     (is (= 3 (:step r)) "the later reporting reviewer exhausted its allowance")
     (is (= {2 1 3 1} (get-in saved [:cursor :redirects])))
@@ -913,7 +917,7 @@
         r (with-redefs [harness/start
                         (fn [argv dir & [opts]]
                           (if (str/includes? (or (:stdin opts) "") "## Pending review findings")
-                            (let [interval (last (:intervals (state/unfinished-run (:dir env))))]
+                            (let [interval (last (:intervals (state/unfinished-run (saved-store (:dir env)))))]
                               (is (= :open (:interval/status interval)))
                               (is (= ["IMPL-ISSUE" "SECOND-ISSUE"]
                                      (mapv :value (:interval/findings interval))))
@@ -924,13 +928,13 @@
                             (launch argv dir opts)))]
             (run-it! env agents steps))]
     (is (= :step-failed (:status r)))
-    (let [failed (state/unfinished-run (:dir env))
+    (let [failed (state/unfinished-run (saved-store (:dir env)))
           failed-interval (last (:intervals failed))]
       (is (= :failed (:interval/status failed-interval)))
       (is (= (first @received) (:feedback failed)))
       (reset! fail? false)
       (let [r2 (run-it! env agents steps)
-            saved (last (state/runs (:dir env)))
+            saved (last (state/runs (saved-store (:dir env))))
             retry (first (filter #(> (:db/id %) (:db/id failed-interval)) (:intervals saved)))]
         (is (= :success (:status r2)))
         (is (= (:interval/findings failed-interval) (:interval/findings retry)))
@@ -947,12 +951,12 @@
                            (throw (ex-info "interrupted before stage commit" {}))
                            (commit dir eid stage cursor)))]
            (run-it! env agents steps))))
-    (let [interrupted (state/unfinished-run (:dir env))
+    (let [interrupted (state/unfinished-run (saved-store (:dir env)))
           pending (get-in interrupted [:cursor :feedback])]
       (is (= 2 (count pending)))
       (is (empty? (:feedback interrupted)) "interval saved success before group checkpoint")
       (let [r (run-it! env agents steps)
-            saved (last (state/runs (:dir env)))
+            saved (last (state/runs (saved-store (:dir env))))
             replay (first (filter #(= :attempt (:entry %)) (latest-invocation r)))]
         (is (= :success (:status r)))
         (is (= 1 (:step replay)))
@@ -1048,7 +1052,7 @@
                                           (throw (ex-info "crash" {}))
                                           (apply real args)))]
       (is (thrown? clojure.lang.ExceptionInfo (resume-run env (three-agents passes-at-c)))))
-    (let [saved (state/unfinished-run (:dir env))]
+    (let [saved (state/unfinished-run (saved-store (:dir env)))]
       (is (= [0] (map :group (:stages saved))) "only the committed stage is recorded")
       (is (= 1 (:g (:cursor saved))) "and the cursor is exactly past it"))
     (let [r (resume-run env (three-agents passes-at-c))]
@@ -1078,7 +1082,7 @@
       (is (= {:restarted? true :generation 1}
              (select-keys (first (latest-invocation r2)) [:restarted? :generation])))
       (is (= [[0 :superseded 2] [1 :success 3]]
-             (map (juxt :generation :status (comp count :stages)) (state/runs (:dir env))))))))
+             (map (juxt :generation :status (comp count :stages)) (state/runs (saved-store (:dir env)))))))))
 
 (deftest restart-without-an-unfinished-run-is-an-ordinary-run
   (let [env (setup!)

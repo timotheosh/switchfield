@@ -5,8 +5,10 @@
 Can Switchfield retain Datalevin's transaction preparation, Datalog and pull
 while persisting locally without Datalevin's native libraries?
 
-This is an isolated compatibility probe, not a selectable production backend.
-Switchfield's normal dependencies, persistence implementation and tests are unchanged.
+This directory preserves the original isolated compatibility probe and its
+[[file:results.org][recorded results]]. Switchfield now has a separately integrated selectable
+MVStore backend; see [[file:../../doc/manual.org#local-execution-state][local execution state]] for normal use. The integration
+uses collection-backed Datalog instead of this probe's Datalevin source patches.
 
 * Run
 

@@ -8,6 +8,7 @@
         io.github.tonsky/toml-clj {:mvn/version "0.1.0"}
         ;; datalevin-compat carries the uncompressed-client fix for this version.
         datalevin/datalevin {:mvn/version "1.2.11"}
+        com.h2database/h2 {:mvn/version "2.3.232"}
         rewrite-clj/rewrite-clj {:mvn/version "1.2.50"}
         org.openjfx/javafx-web {:mvn/version "21.0.13.1"}}
  :aliases
