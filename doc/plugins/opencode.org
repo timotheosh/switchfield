@@ -87,7 +87,10 @@ By default the agent's working directory is the run's own git worktree (see
 [[file:../../README.org#run-worktrees][Run worktrees]]), not your checkout; with =--no-worktree= it is
 the project root.
 
-The command is =opencode run --format json --thinking [-m model] [extra-params]=. The prompt (the
+The command is =opencode run --standalone --format json --thinking [-m model] [extra-params]=.
+=--standalone= runs a private server under the command, so that stopping the
+step (or a timeout) really stops the agent; with the shared background service,
+killing the command leaves the agent working. The prompt (the
 prompt file plus the specification) goes on *stdin*, so a long prompt never
 hits the operating system's argument-length limit and a prompt that starts
 with =-= can't be mistaken for a flag.

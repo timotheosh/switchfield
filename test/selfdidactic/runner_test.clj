@@ -1094,3 +1094,104 @@
     (is (= [:run-mode-mismatch] (problem-kinds r)))
     (is (= :success (:status (run-it! env (three-agents passes-at-c) three-steps
                                       {:worktree? false :restart? true}))))))
+
+;; -- Stopping -----------------------------------------------------------
+
+(defn- request-stop
+  "Shell that asks the run to stop, then hangs until it is killed."
+  [{:keys [dir]}]
+  (str "mkdir -p " dir "/logs; touch " dir "/logs/stop; sleep 30"))
+
+(defn- run-within!
+  "run-it!, failing instead of hanging when the run does not stop."
+  [& args]
+  (deref (future (apply run-it! args)) 15000 :hung))
+
+(defn- record-entries [{:keys [dir]}]
+  (->> (.listFiles (io/file dir "runs"))
+       (mapcat #(str/split-lines (slurp %)))
+       (map edn/read-string)))
+
+(defn- released? [{:keys [dir]}]
+  (and (not (.exists (io/file dir "lock")))
+       (not (.exists (sut/stop-file dir)))))
+
+(deftest a-stop-file-stops-the-run
+  (let [env (setup!)
+        r   (run-within! env {:impl (script-agent (str "cat >/dev/null; " (request-stop env)))} [step-impl])]
+    (is (= :stopped (:status r)))
+    (is (released? env))
+    (is (not-any? (comp #{:attempt :terminal} :entry) (record-entries env)))))
+
+(deftest a-leftover-stop-file-does-not-stop-the-next-run
+  (let [env (setup!)]
+    (gt/put! (:root env) ".switchfield/main/logs/stop" "")
+    (is (= :success (:status (run-within! env {:impl (script-agent "cat >/dev/null; echo x > src/x")}
+                                          [step-impl]))))))
+
+(deftest stopping-concurrent-steps-kills-every-agent
+  (let [env  (setup!)
+        late (str (:root env) ".late")
+        r    (run-within! env
+                          {:impl  (script-agent (str "cat >/dev/null; sleep 1; " (request-stop env)) :writes [])
+                           :other (script-agent (str "cat >/dev/null; (sleep 3; touch " late ") & wait")
+                                                :writes [])}
+                          [step-impl {:agent :other :concurrent true}])]
+    (is (= :stopped (:status r)))
+    (Thread/sleep 3000)
+    (is (not (.exists (io/file late))))))
+
+(deftest a-stopped-run-resumes
+  (let [env    (setup!)
+        once   (str (:root env) ".once")
+        agents {:tw   (script-agent "cat >/dev/null; echo run >> src/count")
+                :impl (script-agent (str "cat >/dev/null; if [ ! -f " once " ]; then touch " once "; "
+                                         (request-stop env) "; fi"))}]
+    (is (= :stopped (:status (run-within! env agents [step-tw step-impl]))))
+    (let [r (run-within! env agents [step-tw step-impl])]
+      (is (= :success (:status r)))
+      (is (some :resumed? (entries r)))
+      (is (= "run\n" (slurp (io/file (:root env) "src/count")))))))
+
+(deftest work-finished-as-a-stop-arrives-is-not-recorded
+  ;; an agent that handles Ctrl+C and exits 0 may be only half done
+  (let [env (setup!)
+        r   (run-within! env {:impl (script-agent (str "cat >/dev/null; echo partial > src/a; mkdir -p "
+                                                       (:dir env) "/logs; touch " (:dir env) "/logs/stop"))}
+                         [step-impl])]
+    (is (= :stopped (:status r)))
+    (is (not-any? (comp #{:attempt} :entry) (record-entries env)))))
+
+(deftest a-stop-between-stages-keeps-the-finished-one-and-starts-nothing-more
+  (let [env    (setup!)
+        marker (str (:root env) ".second")
+        record-stage! state/record-stage!
+        r      (with-redefs [state/record-stage! (fn [& args]
+                                                   (apply record-stage! args)
+                                                   (gt/put! (:root env) ".switchfield/main/logs/stop" ""))]
+                 (run-within! env
+                              {:tw   (script-agent "cat >/dev/null")
+                               :impl (script-agent (str "cat >/dev/null; touch " marker))}
+                              [step-tw step-impl]))]
+    (is (= :stopped (:status r)))
+    (is (= [0] (map :step (filter #(= :attempt (:entry %)) (record-entries env)))))
+    (is (not (.exists (io/file marker))))))
+
+(deftest resume-after-a-stop-keeps-redirect-findings
+  (let [env    (setup!)
+        m      (str (:root env) ".m")
+        agents {:impl (script-agent (str "cat >/dev/null; if [ ! -f " m ".1 ]; then touch " m ".1; "
+                                         "elif [ ! -f " m ".2 ]; then touch " m ".2; " (request-stop env) "; "
+                                         "else touch " m ".fixed; fi"))
+                :rev  (script-agent
+                       (str "cat >/dev/null; if [ -f " m ".fixed ]; then "
+                            "printf '```edn\\n{:findings []}\\n```\\n'; else "
+                            "printf '```edn\\n{:findings [{:problem \"FIX-ME\" :evidence \"e\" "
+                            ":justification \"j\" :required-outcome \"o\"}]}\\n```\\n'; fi")
+                       :writes [] :expects :findings)}
+        steps  [step-impl {:agent :rev :redirect {:agent :impl :max 2}}]]
+    (is (= :stopped (:status (run-within! env agents steps))))
+    (let [r (run-within! env agents steps)]
+      (is (= :success (:status r)))
+      (is (some #(and (= :attempt (:entry %)) (= 0 (:step %)) (str/includes? (:stdin %) "FIX-ME"))
+                (drop-while #(not (:resumed? %)) (entries r)))))))

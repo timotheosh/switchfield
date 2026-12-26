@@ -365,7 +365,9 @@ Success is silent apart from the worktree path. Every run appends to
 =.switchfield/<branch>/runs/<run-id>.edn= (header, each attempt, terminal
 entry). A =lock= file in the branch directory stops concurrent runs of that
 branch; a lock whose process is dead is reported as stale and cleared only by
-=--force-unlock=. Runs on different branches of one repository are not
+=--force-unlock=. Ctrl+C, =kill= and the UI's Stop button stop a run cleanly: the
+agents are killed, the lock is released, and running the pipeline again resumes
+it. Runs on different branches of one repository are not
 stopped, but they share the repository's refs: one run's new branch looks like
 git tampering to the other, which rolls it back (deleting it). Do not run them
 at the same time.
@@ -529,6 +531,7 @@ with =--auto= and can still write outside the repository or to ignored paths.
 |    3 | a valid step ran; its agent crashed, timed out or could not start    |
 |    4 | a step kept breaking its jurisdiction after its retries              |
 |    5 | a step's verdict kept redirecting the run until =:max= was spent     |
+|  130 | the run was stopped (by the UI or Ctrl+C); =kill= gives 143          |
 
 Exit =1= means no process was started: the config would not load, or the
 pipeline has problems (unknown references, bad =:writes=, a skills mismatch,
@@ -694,6 +697,8 @@ ignores the SIGINT/SIGHUP sent to the terminal's process group). While a run
 is unfinished, *Run* is hidden: the CLI resumes the saved run whichever
 pipeline is selected. Run and Resume are disabled while the lock is stale. An
 unfinished run is resumed by default;
+*Stop* (while a run holds the lock, however it was started) asks for
+confirmation, then has the run kill its agents and release the lock.
 *Restart* asks for confirmation first and does what =--restart= does (see the
 warning under [[#resuming-and-restarting-a-run][Resuming and restarting a run]]): it restores the work directory (the run's
 worktree, or the project root for an in-place run) to the run's starting

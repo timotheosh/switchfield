@@ -8,7 +8,7 @@
 
 (deftest build-command-uses-the-configured-plugin
   (testing "the bundled config defaults to opencode"
-    (is (= {:argv ["opencode" "run" "--format" "json" "--thinking" "-m" "m"] :stdin "p"}
+    (is (= {:argv ["opencode" "run" "--standalone" "--format" "json" "--thinking" "-m" "m"] :stdin "p"}
            (sut/build-command! (config/load-config! nil) harness {:model "m"} "p"))))
   (testing "the plugin key selects the plugin"
     (is (= {:argv ["opencode" "chat" "--query-file" "-" "--format" "stream-json" "--yolo" "-m" "m"] :stdin "p"}
@@ -50,7 +50,7 @@
       (is (= {:name "switchfield-reviewer" :model "m" :description "Reviews code" :prompt "" :tools ["*"]}
              (json/read-str contents :key-fn keyword))))
     (doseq [extra [["--agent" "custom"] ["--agent=custom"]]]
-      (is (= {:argv (into ["opencode" "run" "--format" "json" "--thinking" "-m" "m"] extra) :stdin "Task"}
+      (is (= {:argv (into ["opencode" "run" "--standalone" "--format" "json" "--thinking" "-m" "m"] extra) :stdin "Task"}
              (sut/step-command! {:plugin "opencode"}
                                 (assoc harness :extra-params extra)
                                 :reviewer agent "Task"))))))

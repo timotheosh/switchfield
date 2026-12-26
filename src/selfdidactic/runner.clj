@@ -65,6 +65,55 @@
           {:problem (pipeline/lock-problem
                      held host (and (map? held) (:pid held) (pid-alive? (:pid held))))})))))
 
+;; -- Stopping -----------------------------------------------------------
+
+(defn stop-file
+  "Creating this file asks the branch's run to stop. It is under logs/, which
+  the checks and .gitignore leave out."
+  ^File [dir]
+  (io/file dir "logs" "stop"))
+
+(defn- check-stop!
+  "Has a stop been asked for? Looks at the file itself, so that nothing is
+  launched in the moment before the watcher sees it."
+  [{:keys [dir stop]}]
+  (when (.exists (stop-file dir)) (harness/stop! stop))
+  (harness/stop-requested? stop))
+
+(defn- stopped! []
+  (throw (ex-info "Run stopped" {:kind :stopped})))
+
+(defn- with-stopping
+  "Call (f ctx) with a :stop that the stop file or a JVM shutdown (Ctrl+C,
+  kill) triggers; {:status :stopped} when f unwound because of it. `release!`
+  runs before a waiting shutdown is let go."
+  [{:keys [dir] :as ctx} release! f]
+  (let [ctx  (assoc ctx :stop (harness/new-stop))
+        done (promise)
+        ;; The hook waits on done rather than joining the run thread, which may
+        ;; be blocked in System/exit.
+        hook (Thread. (fn []
+                        (harness/stop! (:stop ctx))
+                        (deref done 30000 nil)))]
+    (.delete (stop-file dir))
+    (.addShutdownHook (Runtime/getRuntime) hook)
+    ;; A daemon, unlike a future's pooled thread, never delays the JVM's exit.
+    (doto (Thread. (fn []
+                     (while (not (deref done 500 false))
+                       (check-stop! ctx)))
+                   "switchfield-stop-watcher")
+      (.setDaemon true)
+      (.start))
+    (try (f ctx)
+         (catch clojure.lang.ExceptionInfo e
+           (if (= :stopped (:kind (ex-data e))) {:status :stopped} (throw e)))
+         (finally
+           (release!)
+           (.delete (stop-file dir))
+           (deliver done true)
+           (try (.removeShutdownHook (Runtime/getRuntime) hook)
+                (catch IllegalStateException _ nil))))))
+
 ;; -- Writes directories -------------------------------------------------
 
 (defn inspect-writes
@@ -298,13 +347,14 @@
 (defn- launch-member!
   "Run a prepared member's process in work-dir, keeping its output in the
   member's log files; its outcome, with :out read from the harness's events."
-  [{:keys [work-dir config]} {:keys [step agent harness command launch-error capture
+  [{:keys [work-dir config stop]} {:keys [step agent harness command launch-error capture
                                      translate out-file err-file]}]
   (if launch-error
     {:process :harness-error :exit-code nil :out "" :err launch-error}
     (let [run (harness/start (:argv command) work-dir
                              {:stdin (:stdin command)
                               :env {"GIT_DIR" "/nonexistent"}
+                              :stop stop
                               :merge-err? (= :both capture)
                               :out-file out-file
                               :err-file err-file
@@ -345,7 +395,8 @@
   [{:keys [root dir store eid log-id work-dir eb writes worktree? timetable pipeline-name config]
     :as ctx}
    members n contexts record]
-  (let [intervals (mapv #(state/open-interval! store eid (first %)) members)
+  (let [_ (when (check-stop! ctx) (stopped!))
+        intervals (mapv #(state/open-interval! store eid (first %)) members)
         contexts (mapv #(assoc %1 :findings (:findings %2)) contexts intervals)
         plans   (mapv (fn [member context {:keys [interval]}]
                         (let [{:keys [i step] :as plan} (prepare-member! ctx member context)
@@ -366,6 +417,14 @@
         wbefore (watch)
         gbefore (git/git-dir-hashes root)
         runs    (launch-all! ctx plans)
+        ;; Nothing is judged once a stop is asked for, whatever the exit codes:
+        ;; an agent that handles Ctrl+C may exit 0 half done. Ctrl+C reaches
+        ;; the agents and this process together, so give the shutdown a moment
+        ;; to show, longer before judging a failure.
+        _       (when (or (check-stop! ctx)
+                          (harness/stop-requested?
+                           (:stop ctx) (if (every? #(= :ok (:process %)) runs) 200 1000)))
+                  (stopped!))
         after   (git/snapshot work-dir)
         wafter  (watch)
         gafter  (git/git-dir-hashes root)
@@ -661,7 +720,8 @@
   are read from, lowest precedence first; defaults to [dir]) :force-unlock?
   :restart?, and for worktree runs :worktree? :allow-dirty?. A new run's id is
   generated, or taken from :run-id.
-  Returns {:status :success|:step-failed|:violations ...} or
+  A stop-file, Ctrl+C or kill stops it (see with-stopping).
+  Returns {:status :success|:step-failed|:violations|:stopped ...} or
   {:status :problems :problems [...]} before anything has run."
   [{:keys [dir root branch timetable pipeline-name force-unlock?] :as ctx}]
   (let [store    (if-let [uri (get-in ctx [:config :datalevin :uri])]
@@ -697,5 +757,4 @@
       (let [{:keys [lock problem]} (acquire-lock! dir force-unlock?)]
         (if problem
           {:status :problems :problems [problem]}
-          (try (execute! ctx)
-               (finally (.delete ^File lock))))))))
+          (with-stopping ctx #(.delete ^File lock) execute!))))))

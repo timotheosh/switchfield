@@ -139,6 +139,36 @@
           (for [[k f] (map-indexed vector findings)] ^{:key k} [finding-view f])
           [:div.muted "No findings were recorded for it."])]])))
 
+(def ^:private stop-overdue-ms 30000)
+
+(defn- stop! []
+  (let [asked (js/Date.now)]
+    (swap! state/app assoc :stopping {:asked asked})
+    (js/setTimeout #(swap! state/app (fn [s] (if (= asked (:asked (:stopping s)))
+                                              (assoc-in s [:stopping :overdue?] true)
+                                              s)))
+                   stop-overdue-ms)
+    (-> (state/post! "/api/run/stop" {})
+        (.then (fn [_] (state/poll!)))
+        (.catch (fn [e]
+                  (swap! state/app dissoc :stopping)
+                  ;; 409: the run ended by itself first
+                  (if (= 409 (:status (ex-data e)))
+                    (state/poll!)
+                    (state/fail! e)))))))
+
+(defn stop-control
+  "The Stop button while a run holds the lock, then how the stop is going."
+  [run]
+  (when (= :running (:state (:lock run)))
+    (if-let [{:keys [overdue?]} (:stopping @state/app)]
+      (if overdue?
+        [:span.error {:role "alert"} "The run has not stopped. A run started by an older Switchfield cannot be stopped from here."]
+        [:span {:role "status"} [lights] " Stopping…"])
+      [:button {:on-click #(state/confirm! "Stop this run? The current stage's work will be discarded on resume."
+                                           stop!)}
+       "Stop"])))
+
 (defn- squash-panel
   "The command that combines the run's stage commits into one signed commit."
   [command]
@@ -185,6 +215,7 @@
         starting?   (some? (:starting @state/app))]
     [:div.runbar
      [:div.row
+      [stop-control run]
       (when-not unfinished?
         [:button {:disabled (or starting? running? (= :stale lock)) :on-click #(open-spec-dialog! pipeline false)} "Run"])
       (when unfinished?
