@@ -90,7 +90,7 @@ names a crash in the run record. A harness's own =:exit-codes= extend and
 override it. Probe the real binary for the codes; do not guess.
 
 *** =agent-profile= (optional)
-For tools that read agents from files. =(agent-profile agent-id agent)=
+For tools that read agents from files. =(agent-profile agent-id agent harness)=
 calculates:
 
 #+begin_src clojure
