@@ -4,16 +4,20 @@
 :CUSTOM_ID: switchfield
 :END:
 
-Switchfield runs repeatable AI coding workflows in a Git repository. Give it a
-specification and a pipeline of coding agents, reviewers, and shell commands;
-it runs the steps, feeds review findings back into earlier steps, and saves
-progress so an interrupted run can resume.
+Switchfield is a server-first application for running repeatable AI coding
+workflows in a Git repository. Give it a specification and a pipeline of coding
+agents, reviewers, and shell commands; it runs the steps, feeds review findings
+back into earlier steps, and saves progress so an interrupted run can resume.
+
+Run the local server and use its browser UI, or run pipelines directly from the
+command line. An optional desktop window hosts the same web UI. The UI is
+functional, but currently only tested on Linux.
 
 Use it when you want a development process you can inspect, edit, and run again:
 for example, one agent writes tests, another implements the change, and reviewers
 send problems back for repair. You choose the agents, models, prompts, write
-permissions, and retry limits. Switchfield coordinates the work through a
-desktop app, a local browser UI, or the command line.
+permissions, and retry limits. Switchfield coordinates the work and keeps its
+execution state between runs.
 
 #+CAPTION: Live run view: pipeline steps and repair arrows on the left, agent output on the right. This run stopped because a file outside the agent's allowed write paths changed; Resume and Restart are available.
 #+ATTR_HTML: :alt Switchfield live run view showing pipeline steps, agent output, and a write-permission violation
@@ -75,12 +79,20 @@ Download a precompiled JAR for your operating system and architecture from the
 | macOS (Apple Silicon)     | =switchfield-macos-arm64.jar=  |
 
 Use Java 21 and Git on =PATH=; Clojure CLI and Node.js are not needed.
-Windows support is experimental. Intel macOS is not supported by the embedded
-Datalevin database's native libraries.
+The UI is currently only tested on Linux. Windows and macOS binaries are
+provided as a courtesy; their availability does not mean the UI has been tested
+on those platforms. If you encounter problems, please
+[[https://github.com/timotheosh/switchfield/issues][open an issue]] with your platform, Java version, and any error output.
+Intel macOS is not supported by the embedded Datalevin database's native
+libraries.
 
+From inside your Git project's directory, start the local server:
 #+begin_example
-$ java -jar switchfield-linux-x64.jar
+$ java -jar /path/to/switchfield-linux-x64.jar --headless
 #+end_example
+
+Open the URL printed by the server in your browser. See [[#usage][Browser and desktop UI]]
+for details and the optional desktop launcher.
 
 #+begin_warning
 Do not overwrite the JAR while Switchfield or one of its runs is using it. A
@@ -147,30 +159,36 @@ stage commits. Inspect the code and run your project's checks there before
 merging. If you stop with Ctrl+C, invoke the same pipeline command to resume.
 See [[file:doc/manual.org#resuming-and-restarting-a-run][resume and restart behavior]] for interrupted or failed runs.
 
-** Desktop and browser UI
+** Browser and desktop UI
 :PROPERTIES:
 :CUSTOM_ID: usage
 :END:
 
-Launch without arguments to open the desktop project picker or reopen a project:
-
-#+begin_example
-$ java -jar /path/to/switchfield.jar
-#+end_example
-
-The UI lets you edit pipelines as a flow, configure agents and prompts, start or
-resume runs, and follow agent messages and tool output in the live view. Select
-your specification in the run controls before starting a pipeline.
-
-For a browser UI, start the server from inside your project's directory:
+Switchfield is server-first. Start the local server from inside your project's
+directory and open its UI in a browser:
 
 #+begin_example
 $ java -jar /path/to/switchfield.jar --headless
 #+end_example
 
 Open the printed local URL (default =http://127.0.0.1:7777=). Use =--port 7793=
-to choose another port. This is a local, single-user UI that listens only on
-localhost. See the [[file:doc/manual.org#web-ui][UI guide]] for editing, run controls, and live output.
+to choose another port. The server listens only on localhost and is intended
+for local, single-user use.
+
+The UI lets you edit pipelines as a flow, configure agents and prompts, start or
+resume runs, and follow agent messages and tool output in the live view. Select
+your specification in the run controls before starting a pipeline.
+
+For the optional desktop window, launch without arguments. It hosts the same
+web UI and opens the project picker or reopens a project:
+
+#+begin_example
+$ java -jar /path/to/switchfield.jar
+#+end_example
+
+The UI is functional, with testing currently limited to Linux. Reports from
+Windows and macOS users are welcome in the
+[[https://github.com/timotheosh/switchfield/issues][issue tracker]]. See the [[file:doc/manual.org#web-ui][UI guide]] for editing, run controls, and live output.
 
 ** Documentation
 :PROPERTIES:
