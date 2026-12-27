@@ -529,7 +529,8 @@
           action (atom :ok)]
       (io/make-parents other)
       (spit other "manual profile")
-      (with-redefs [harness/start
+      (with-redefs [harness/command-found? (constantly true)
+                    harness/start
                     (fn [argv work-dir & [{:keys [stdin] :as options}]]
                       (if (= plugin (first argv))
                         (do
@@ -563,7 +564,8 @@
       (gt/put! root ".switchfield/main/skills/acd/SKILL.md" "first")
       (gt/put! root ".switchfield/main/skills/acd/refs/more.md" "nested")
       ;; Never launch the real tool: the fake harness is named after the plugin.
-      (with-redefs [harness/start (fn [& _] {:process :ok :exit-code 0 :out "" :err ""})]
+      (with-redefs [harness/command-found? (constantly true)
+                    harness/start (fn [& _] {:process :ok :exit-code 0 :out "" :err ""})]
         (testing "the skill folder follows the profile into the work dir"
           (let [r (run-native! env plugin "I" :skills [:acd] :defined defined)]
             (is (= :success (:status r)))

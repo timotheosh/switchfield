@@ -2,9 +2,16 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]]
+            [clojure.test :refer [deftest is testing use-fixtures]]
+            [selfdidactic.harness :as harness]
             [selfdidactic.ui.model :as model]
             [selfdidactic.ui.timetable-service :as svc]))
+
+(def ^:private real-command-found? harness/command-found?)
+
+(use-fixtures :each
+  ;; The example harnesses name real agent CLIs, which CI does not install.
+  (fn [t] (with-redefs [harness/command-found? (constantly true)] (t))))
 
 (defn- project
   "A temp project whose repo-wide .switchfield/ holds the example fragments."
@@ -270,11 +277,12 @@
     (is (= base (harness)) "removing the override restores the default")))
 
 (deftest the-view-says-which-harness-programs-are-there
-  (let [root (project)
-        r (svc/apply-ops! root "main" [{:op :assoc-in :path [:harnesses :mine] :value {:command "sh"}}
-                                       {:op :assoc-in :path [:harnesses :gone] :value {:command "/no/such/program"}}])]
-    (is (= {:mine true :gone false} (select-keys (:found r) [:mine :gone])))
-    (is (= (:found r) (:found (svc/view root "main"))))))
+  (with-redefs [harness/command-found? real-command-found?]
+    (let [root (project)
+          r (svc/apply-ops! root "main" [{:op :assoc-in :path [:harnesses :mine] :value {:command "sh"}}
+                                         {:op :assoc-in :path [:harnesses :gone] :value {:command "/no/such/program"}}])]
+      (is (= {:mine true :gone false} (select-keys (:found r) [:mine :gone])))
+      (is (= (:found r) (:found (svc/view root "main")))))))
 
 (deftest used-items-cannot-be-deleted
   (let [root (project)
