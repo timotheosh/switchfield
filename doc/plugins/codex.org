@@ -1,0 +1,61 @@
+* codex plugin
+:PROPERTIES:
+:CUSTOM_ID: codex-plugin
+:END:
+
+Runs an agent with [[https://developers.openai.com/codex/noninteractive][Codex CLI]]
+in non-interactive mode (=codex exec=).
+
+** Selecting it
+In =switchfield.toml=:
+
+#+begin_src toml
+plugin = "codex"
+#+end_src
+
+** Harness
+#+begin_src clojure
+{:harnesses
+ {:codex
+  {:command "codex"
+   :model {:parameter "-m"}
+   :extra-params ["--sandbox" "workspace-write"]}}}
+#+end_src
+
+The command is =codex exec --json [-m model] [extra-params] -=, with the prompt
+on stdin. A ChatGPT login offers only some models.
+
+** Skills
+Codex has no per-run agent or skills flag, so *an agent with =:skills= is
+rejected*. Skills committed to the project's =.agents/skills/= are found by
+Codex itself, as are your own.
+
+** Permissions
+=codex exec= never asks for approval. Under =workspace-write= it runs shell
+commands in a sandbox that limits writes to the working directory. Your
+=~/.codex/config.toml= also applies, including its MCP servers and plugins
+(in testing, an agent called a computer-use tool on its own).
+
+Hooks and MCP servers in that personal configuration may write files into the
+project (=.ignore=, =reports/=). Switchfield counts those as the agent's writes
+and rolls the step back (=out-of-jurisdiction=, or =Restore did not reproduce
+the snapshot=). To run without them, add to =:extra-params=:
+
+#+begin_src clojure
+"--ignore-user-config" "--disable" "hooks"
+#+end_src
+
+=--ignore-user-config= also drops your configured model, so set the agent's =:model=.
+
+** Exit codes
+| Code | Reason         | Meaning                            |
+|------+----------------+------------------------------------|
+| 1    | =:error=       | Rejected model, no login, and so on. |
+| 143  | =:interrupted= | SIGTERM; no processes are left.    |
+
+** Verified
+With codex-cli 0.147.0 (real runs, 2026-12-26): a stdin prompt starting with
+=-=, reading and writing files, a shell command, a project skill in
+=.agents/skills/=, a rejected model and a missing login (exit 1), SIGTERM (exit
+143), and a write to the home directory refused by the sandbox (the run still
+exited 0). Not seen in a real run: the =reasoning= event.

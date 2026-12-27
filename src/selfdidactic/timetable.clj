@@ -32,7 +32,13 @@
    {:hermes   {:command "hermes"   :model {:parameter "--model"} :skill {:parameter "--skills" :plural true}}
     :opencode {:command "opencode" :model {:parameter "-m"} :extra-params ["--auto"]}
     :kiro     {:command "kiro-cli" :model {:parameter "--model"}
-               :extra-params ["--trust-tools=fs_read,fs_write"]}}})
+               :extra-params ["--trust-tools=fs_read,fs_write"]}
+    ;; Reads and edits are approved; other tool calls are denied, not asked.
+    :claude   {:command "claude"   :model {:parameter "--model"}
+               :extra-params ["--permission-mode" "acceptEdits"]}
+    ;; codex exec never asks; the sandbox keeps writes inside the work dir.
+    :codex    {:command "codex"    :model {:parameter "-m"}
+               :extra-params ["--sandbox" "workspace-write"]}}})
 
 (def builtin-harnesses (set (keys (:harnesses builtin))))
 

@@ -1,0 +1,69 @@
+* claude plugin
+:PROPERTIES:
+:CUSTOM_ID: claude-plugin
+:END:
+
+Runs an agent with [[https://code.claude.com/docs/en/headless][Claude Code]] in
+non-interactive mode (=claude -p=).
+
+** Selecting it
+In =switchfield.toml=:
+
+#+begin_src toml
+plugin = "claude"
+#+end_src
+
+** Harness
+#+begin_src clojure
+{:harnesses
+ {:claude
+  {:command "claude"
+   :model {:parameter "--model"}
+   :extra-params ["--permission-mode" "acceptEdits"]}}}
+#+end_src
+
+The command is =claude -p --output-format stream-json --verbose [--model m]
+[extra-params]=, with the prompt on stdin. An agent's =:model= is an alias
+(=sonnet=, =haiku=) or a full model name.
+
+** Agent
+For a timetable agent named =:reviewer=, Switchfield writes
+=.claude/agents/switchfield-reviewer.md= and selects it with =--agent=. The
+file's body *replaces Claude Code's default system prompt*. Each of the agent's
+=:skills= is copied to =.claude/skills/=, listed in the file and named in its
+body for the agent to load. An explicit =--agent= in =:extra-params= selects
+your own profile instead.
+
+** Permissions
+Nobody can approve a tool call. Under =acceptEdits= Claude Code reads and edits
+files and runs simple file commands (=touch= was let through) in the working
+directory. Other shell commands are denied and *the run carries on with exit 0*,
+so the step is recorded =ok=; each denial is added to the step's stderr, so
+check the step log. Allow commands with, for example,
+="--allowedTools" "Bash(clojure:*)"= in =:extra-params=.
+
+Your own Claude Code settings, hooks, plugins and MCP servers also apply,
+including any allow rules in them. =-p= skips the workspace trust dialog, so
+run it only on repositories you trust.
+
+Hooks and MCP servers in that personal configuration may write files into the
+project (=.ignore=, =reports/=). Switchfield counts those as the agent's writes
+and rolls the step back (=out-of-jurisdiction=, or =Restore did not reproduce
+the snapshot=). To run without them, add to =:extra-params=:
+
+#+begin_src clojure
+"--setting-sources" "project,local"
+#+end_src
+
+** Exit codes
+| Code | Reason         | Meaning                                |
+|------+----------------+----------------------------------------|
+| 1    | =:error=       | Expired login, unknown model, and so on. |
+| 143  | =:interrupted= | SIGTERM.                               |
+
+** Verified
+With Claude Code 2.1.97 (real runs, 2026-12-26): a stdin prompt starting with
+=-=, reading and writing files, the generated agent loading its skill, a shell
+command denied with exit 0, an expired login and an unknown model (exit 1), and
+SIGTERM (exit 143), and ="--allowedTools" "Bash(python3:*)"= letting a denied
+command run.

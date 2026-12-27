@@ -10,4 +10,14 @@
    :model {:parameter "--model"}
    ;; Unapproved tool calls are denied (exit 0) under --no-interactive, so
    ;; pre-approve what the agent needs. See doc/plugins/kiro.org.
-   :extra-params ["--trust-tools=fs_read,fs_write"]}}}
+   :extra-params ["--trust-tools=fs_read,fs_write"]}
+  :claude
+  {:command "claude"
+   :model {:parameter "--model"}
+   ;; Approves reading and editing. Add --allowedTools for shell commands.
+   :extra-params ["--permission-mode" "acceptEdits"]}
+  :codex
+  {:command "codex"
+   :model {:parameter "-m"}
+   ;; Shell commands run inside this sandbox; writes stay in the work dir.
+   :extra-params ["--sandbox" "workspace-write"]}}}

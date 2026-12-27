@@ -1,0 +1,12 @@
+{"type":"thread.started","thread_id":"01a2b479-76bd-72e1-aff3-14ac2b4c9704"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Skill descriptions were shortened to fit the skills context budget."}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Reading a.txt."}}
+{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc 'cat a.txt'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc 'cat a.txt'","aggregated_output":"hello\n","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_3","type":"mcp_tool_call","server":"cua_repl","tool":"js","arguments":{"title":"state"},"result":null,"error":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_3","type":"mcp_tool_call","server":"cua_repl","tool":"js","arguments":{"title":"state"},"result":{"content":[{"type":"text","text":"ok"}]},"error":null,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_4","type":"file_change","changes":[{"path":"/work/b.txt","kind":"add"}],"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_4","type":"file_change","changes":[{"path":"/work/b.txt","kind":"add"}],"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_5","type":"agent_message","text":"Done."}}
+{"type":"turn.completed","usage":{"input_tokens":180847,"cached_input_tokens":151260,"output_tokens":1275}}
