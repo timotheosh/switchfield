@@ -726,7 +726,7 @@
   [{:keys [dir root branch timetable pipeline-name force-unlock?] :as ctx}]
   (let [store    (if-let [uri (get-in ctx [:config :datalevin :uri])]
                    (state/remote-store uri (hostname) (.getCanonicalPath (io/file dir)))
-                   dir)
+                   (state/local-store (get-in ctx [:config :storage :backend]) dir))
         writes   (pipeline/writes-list timetable pipeline-name)
         saved    (when dir (state/unfinished-run store))
         restart? (boolean (:restart? ctx))

@@ -4,8 +4,11 @@
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
+(def ^:dynamic *backend* "datalevin")
+
 (defn- temp-dir []
-  (str (Files/createTempDirectory "switchfield-state-" (make-array FileAttribute 0))))
+  (sut/local-store *backend*
+                   (str (Files/createTempDirectory "switchfield-state-" (make-array FileAttribute 0)))))
 
 (def ^:private start {:g 0 :redirects {} :context {}})
 
@@ -16,7 +19,7 @@
   (let [dir (temp-dir)]
     (is (nil? (sut/unfinished-run dir)))
     (is (= [] (sut/runs dir)))
-    (is (not (.exists (java.io.File. dir "db"))) "reading creates nothing")))
+    (is (not (.exists (java.io.File. (if (map? dir) (:dir dir) dir) "db"))) "reading creates nothing")))
 
 (deftest a-stage-and-its-cursor-are-committed-together
   (let [dir (temp-dir)

@@ -43,6 +43,18 @@
                (catch URISyntaxException _ false)))
         "`datalevin.uri` must be a dtlv://user:password@host[:port]/database URI"))))
 
+(defn storage-problem
+  "Calculate errors in local backend selection and conflicting remote storage."
+  [config]
+  (when (contains? config :storage)
+    (let [storage (:storage config)]
+      (cond
+        (not (and (map? storage) (#{"datalevin" "mvstore"} (:backend storage))))
+        "`storage.backend` must be \"datalevin\" or \"mvstore\""
+
+        (and (= "mvstore" (:backend storage)) (contains? config :datalevin))
+        "`storage.backend = mvstore` cannot be combined with a remote `datalevin.uri`"))))
+
 (defn merge-overrides
   "Calculate a config where CLI overrides win over the file config."
   [file-config overrides]
@@ -108,7 +120,7 @@
                            (throw (ex-info (str "invalid TOML: " (.getMessage e))
                                            {:kind :invalid-config :path path}
                                            e))))]
-         (when-let [problem (datalevin-problem parsed)]
+         (when-let [problem (or (datalevin-problem parsed) (storage-problem parsed))]
            (throw (ex-info problem {:kind :invalid-config :path path})))
          (or (read-via-yogthos! parsed) {}))
 

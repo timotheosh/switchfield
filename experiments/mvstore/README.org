@@ -1,0 +1,105 @@
+#+title: Datalevin on H2 MVStore experiment
+
+* Question
+
+Can Switchfield retain Datalevin's transaction preparation, Datalog and pull
+while persisting locally without Datalevin's native libraries?
+
+This directory preserves the original isolated compatibility probe and its
+[[file:results.org][recorded results]]. Switchfield now has a separately integrated selectable
+MVStore backend; see [[file:../../doc/manual.org#local-execution-state][local execution state]] for normal use. The integration
+uses collection-backed Datalog instead of this probe's Datalevin source patches.
+
+* Run
+
+From the project root, with Python 3, the Clojure CLI, Java 21 and =patch=:
+
+#+begin_src sh
+python3 experiments/mvstore/run.py
+#+end_src
+
+The runner resolves H2 2.3.232 in addition to the project's test dependencies.
+Datalevin must remain at 1.2.11. Dependency resolution may require network access.
+Use =--artifacts /absolute/new/directory= to choose where the evidence is kept;
+otherwise the runner creates a temporary directory and prints its path.
+
+The runner:
+
+1. Extracts two Datalevin source files from its dependency JAR into a disposable
+   source overlay and applies [[file:datalevin-1.2.11.patch][the compatibility patch]]. Installed JARs and the
+   separate Datalevin source checkout are untouched.
+2. Copies dependency JARs containing native libraries, removing =.so=,
+   versioned =.so=, =.dylib=, =.dll= and =.jnilib= entries. Java bindings remain.
+   It checks every resulting JAR for those resources.
+3. Runs an unmodified Datalevin control on those stripped dependencies. Opening
+   a local database must fail with =UnsatisfiedLinkError= in the cause chain.
+4. Starts a fresh JVM with the overlay, an empty =java.library.path=, a fresh
+   JavaCPP cache and native-library load logging. It runs the unchanged
+   =selfdidactic.state-test= and complete =selfdidactic.runner-test= suites.
+5. Audits successful library loads. Only libraries inside =java.home= and
+   HotSpot's =libjsvml.so= are accepted. The JVM itself still needs its own native
+   implementation; the claim concerns application dependency libraries.
+
+Evidence includes =tests.log=, =tests-result.edn=, =control.log=,
+=removed-natives.txt=, =loaded-libraries.json=, library logs, the exact classpath,
+and the patched sources. Test failures produce a nonzero exit status.
+
+* Design and ACD classification
+
+Datoms, schema entries, entity/transaction counters and backend options are
+*data*. The backend serializes them as one immutable snapshot using Nippy's
+uncompressed =fast-freeze= / =fast-thaw= path.
+
+Datalevin's transaction preparation, tempid resolution, value coercion and
+Datalog evaluation contain reusable *calculations*. Filtering, sorting and
+applying prepared datom additions/retractions are also calculations. The probe
+keeps Datalevin's implementation of the first group; its scan helpers implement
+the small storage-facing subset needed by this workload.
+
+Opening and reading mutable storage, preparing against its current contents,
+committing, syncing, closing and notifying listeners are *actions*.
+[[file:src/datalevin/mvstore.clj][The backend]] implements Datalevin's =IStore= protocol. A process-local lock
+serializes access. An outer transaction boundary retains the old snapshot,
+executes Datalevin's preparation and generic commit path, writes the new
+snapshot into one MVMap entry, then calls MVStore =commit= and =sync=.
+[[file:src/switchfield/mvstore_bootstrap.clj][The bootstrap]] publishes the resulting connection value and notifies
+listeners only after that succeeds. Preparation exceptions restore the old
+snapshot and roll back MVStore's uncommitted changes.
+
+This makes the data passed between transaction logic and durable storage
+explicit. It lets the experiment replace the storage actions without rewriting
+Switchfield's decisions or substituting test-specific query results.
+
+Two LMDB assumptions also need source changes:
+
+- =DB/-search-tuples= calls native Store tuple helpers directly. For this backend,
+  it instead obtains real datoms through the generic search path and builds tuples.
+- The query-plan cache identifies an open environment through a native Store's
+  LMDB info holder. For a different store type, it uses the store object itself.
+
+The transaction bootstrap is another integration change: the normal local
+connection path owns an LMDB transaction, so the probe supplies the equivalent
+MVStore boundary around Datalevin's preparation and commit functions.
+
+* Boundaries
+
+- Each commit serializes the entire database. Queries use JVM scans rather than
+  persistent EAV/AVE indexes. This measures semantic feasibility, not performance
+  or memory scalability. MVStore is being used as an atomic snapshot store.
+- This is not a complete Datalevin port. Unimplemented =IStore= operations throw.
+  Background sampling is disabled; implemented statistics scan the data.
+  Native KV APIs, advanced schema migration, specialized tuple execution,
+  full-text/vector search, replication and server operation are outside the probe.
+- The files are not LMDB compatible. Existing directories containing =data.mdb=
+  are rejected. A future implementation needs explicit migration.
+- Passing these tests covers their persistence, rollback and resume scenarios.
+  It does not establish concurrent-process behavior, power-loss recovery,
+  general Datalog compatibility or every Datalevin transaction feature.
+- Java binding classes are still dependencies. Removing the native artifacts from
+  a published dependency graph would need packaging work beyond this probe.
+- Running on Linux with all application native binaries removed demonstrates a
+  JVM-only execution path. It does not replace testing on the target platforms.
+
+* Result
+
+See [[file:results.org][the recorded results]] for the tested revision, counts and library audit.
