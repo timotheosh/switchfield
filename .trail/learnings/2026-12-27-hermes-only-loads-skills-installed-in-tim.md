@@ -33,6 +33,6 @@ A skill that exists only in the project (.hermes/skills or .agents/skills), by n
 ## Watch out
 An active profile (`hermes profile use`, or -p) moves the home to <home>/profiles/<name>, even when HERMES_HOME points at the root, so the copy has to follow it.
 In runner tests, stubbing harness/start also stubs git, which runs through it; stub only non-git argv or the violation checks pass without checking anything.
-Such tests pass on a developer machine that has the CLIs and fail only in CI, even when the harness launch itself is stubbed. Reproduce by running the suite with a PATH holding only clojure, java and the system tools.
+Such tests pass on a developer machine that has the CLIs and fail only in CI, even when the harness launch itself is stubbed. Reproduce by running the suite with a PATH that omits every agent program, including ones installed in `/usr/bin` such as `kiro`.
 
 In the code: stub `command-found?` in `src/selfdidactic/harness.clj`; a test about detection, like those in `test/selfdidactic/ui/timetable_service_test.clj`, must restore the real function.

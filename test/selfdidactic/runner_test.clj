@@ -591,7 +591,8 @@
       (java.nio.file.Files/createSymbolicLink
        (.toPath path) (.toPath target)
        (make-array java.nio.file.attribute.FileAttribute 0))
-      (let [result (run-native! env "kiro" "Instructions")
+      (let [result (with-redefs [harness/command-found? (constantly true)]
+                     (run-native! env "kiro" "Instructions"))
             attempt (first (attempts result))]
         (is (= :step-failed (:status result)))
         (is (= :harness-error (:process attempt)))
