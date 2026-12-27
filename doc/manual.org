@@ -134,7 +134,8 @@ pipeline with its prompt files) split it by root key, but a single
 the directory they are found in. The
 harness plugins are documented in [[file:plugins/opencode.org][opencode]],
 [[file:plugins/hermes.org][hermes]], [[file:plugins/kiro.org][kiro]],
-[[file:plugins/claude.org][claude]] and [[file:plugins/codex.org][codex]];
+[[file:plugins/claude.org][claude]], [[file:plugins/codex.org][codex]] and
+[[file:plugins/crush.org][crush]];
 to add another, see [[file:plugins/writing-a-plugin.org][Writing a plugin]].
 
 Load a directory with =selfdidactic.timetable/load-dir=: it reads every
@@ -512,8 +513,8 @@ record; it is never switchfield's exit code.
 A crashed step is named by its harness's exit codes. Each plugin supplies
 defaults (hermes: 1 =:failed=, 130 =:interrupted=; opencode:
 1 =:error=, 130 =:interrupted=, 137 =:killed=; kiro: 1 =:error=,
-3 =:mcp-startup-failed=, 4 =:agent-not-found=, 143 =:interrupted=; claude and
-codex: 1 =:error=, 143 =:interrupted=), and a
+3 =:mcp-startup-failed=, 4 =:agent-not-found=, 143 =:interrupted=; claude,
+codex and crush: 1 =:error=, 143 =:interrupted=), and a
 harness may extend or override them in the timetable:
 
 #+begin_example

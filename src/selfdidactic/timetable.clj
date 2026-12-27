@@ -38,7 +38,10 @@
                :extra-params ["--permission-mode" "acceptEdits"]}
     ;; codex exec never asks; the sandbox keeps writes inside the work dir.
     :codex    {:command "codex"    :model {:parameter "-m"}
-               :extra-params ["--sandbox" "workspace-write"]}}})
+               :extra-params ["--sandbox" "workspace-write"]}
+    ;; crush run approves everything; -y still refuses dangerous commands.
+    :crush    {:command "crush"    :model {:parameter "-m"}
+               :extra-params ["-y"]}}})
 
 (def builtin-harnesses (set (keys (:harnesses builtin))))
 

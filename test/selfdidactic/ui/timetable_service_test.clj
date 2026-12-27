@@ -251,7 +251,7 @@
 
 (deftest builtin-harnesses-are-defaults-and-read-only
   (let [root (project) v (svc/view root "main")]
-    (is (= [:claude :codex :hermes :kiro :opencode] (:builtin v)))
+    (is (= [:claude :codex :crush :hermes :kiro :opencode] (:builtin v)))
     (is (every? #(get-in v [:merged :harnesses %]) [:hermes :kiro :opencode]))
     (doseq [op [{:op :assoc-in :path [:harnesses :kiro :extra-params] :value ["x"]}
                 {:op :dissoc-in :path [:harnesses :hermes]}]]

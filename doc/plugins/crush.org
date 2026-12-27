@@ -1,0 +1,62 @@
+* crush plugin
+:PROPERTIES:
+:CUSTOM_ID: crush-plugin
+:END:
+
+Runs an agent with [[https://github.com/charmbracelet/crush][Crush]] in
+non-interactive mode (=crush run=).
+
+*Warning: =crush run= approves every permission request.* The agent can run
+commands and write files anywhere you can, with nothing asking. An agent's
+=:writes= is checked after the step and only inside the repository. Use a
+container or VM for work you do not trust.
+
+** Selecting it
+In =switchfield.toml=:
+
+#+begin_src toml
+plugin = "crush"
+#+end_src
+
+** Harness
+#+begin_src clojure
+{:harnesses
+ {:crush
+  {:command "crush"
+   :model {:parameter "-m"}
+   :extra-params ["-y"]}}}
+#+end_src
+
+The command is =crush run --quiet [-m model] [extra-params]=, with the prompt on
+stdin. An agent's =:model= is =model= or =provider/model=; =crush models= lists
+them.
+
+** Permissions
+=-y= does not make the run ask. It makes Crush *refuse commands it classes as
+dangerous* (=curl= is one); without it =run= approves those too, and
+=--normal= does not change that. To hide tools altogether, set
+=options.disabled_tools= in a =crush.json=.
+
+Your own Crush configuration also applies, including its MCP servers and hooks.
+If it turns on client/server mode and a server is already running, stopping the
+command may leave the agent working (not tested).
+
+** Limits
+- No live view of thoughts or tool calls: Crush prints only the reply text.
+- *An agent with =:skills= is rejected*, as Crush has no per-run way to select
+  them. Skills committed to the project (=.agents/skills/=, =.crush/skills/=)
+  are found by Crush itself.
+- Crush keeps its sessions in =.crush/= in the work directory, which ignores
+  itself in Git.
+
+** Exit codes
+| Code | Reason         | Meaning                         |
+|------+----------------+---------------------------------|
+| 1    | =:error=       | Unknown model, and so on.       |
+| 143  | =:interrupted= | SIGTERM; no processes are left. |
+
+** Verified
+With Crush 1.2.1 and an OpenRouter model (real runs, 2026-12-26): a stdin
+prompt starting with =-=, reading and writing files, shell commands running
+unasked, =-y= refusing =curl=, an unknown model (exit 1) and SIGTERM (exit
+143). Not checked: a missing login, and client/server mode.
