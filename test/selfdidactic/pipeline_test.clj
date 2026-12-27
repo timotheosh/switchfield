@@ -157,6 +157,7 @@
   (testing "a skills/plugin mismatch is data, not an exception"
     (let [c (-> ctx
                 (assoc :config {:plugin "hermes"})
+                (assoc-in [:timetable :skills] {:acd {:path "skills/acd"}})
                 (assoc-in [:timetable :agents :tw]
                           {:harness :oc :prompt :p :model "m" :writes ["test/"] :skills [:acd]})
                 (assoc-in [:timetable :agents :impl]
@@ -398,3 +399,22 @@
   (testing "after a redirect the reviewer's saved stage runs again"
     (is (= [0 1] (sut/skipped-stages [0 1 2 3] 2))))
   (is (= [] (sut/skipped-stages [] 0))))
+
+(deftest readiness-problems-test
+  (let [tt {:harnesses {:h {:command "tool"}}
+            :agents {:a {:harness :h :skills [:acd]}}
+            :skills {:acd {:path "skills/acd"}}}
+        step {:agent :a}
+        problems (fn [t facts] (sut/readiness-problems t facts 0 step))]
+    (is (= [{:problem :unknown-skill :step 0 :agent :a :skill :acd
+             :message "skill acd is not defined: define it or remove it from agent a"}]
+           (problems (dissoc tt :skills) {})))
+    (is (= [{:problem :missing-skill-folder :step 0 :agent :a :skill :acd
+             :message "skill acd has no folder with a SKILL.md: restore it or remove it from agent a"}]
+           (problems tt {:skill-folders {:acd false}})))
+    (is (= [{:problem :harness-not-found :step 0 :agent :a :harness :h :command "tool"
+             :message "program tool was not found: install it or set the command of harness h"}]
+           (problems tt {:programs {:h false}})))
+    (is (empty? (problems tt {:skill-folders {:acd true} :programs {:h true}})))
+    (is (empty? (problems tt {})) "no facts is not a problem")
+    (is (empty? (sut/readiness-problems tt {:programs {:h false}} 0 {:command {:args ["x"]}})))))

@@ -37,7 +37,7 @@
 
 (deftest step-commands-derive-native-profiles-from-the-agent
   (let [agent {:model "m" :description "Reviews code"}
-        profile #(-> (sut/step-command! {:plugin %} harness :reviewer agent "Task")
+        profile #(-> (sut/step-command! {:plugin %} harness :reviewer agent "Task" "r")
                      :agent-profile)]
     (is (= {:directory [".opencode" "agents"] :skills-directory [".opencode" "skills"]
             :suffix ".md" :id "switchfield-reviewer"
@@ -53,11 +53,11 @@
       (is (= {:argv (into ["opencode" "run" "--standalone" "--format" "json" "--thinking" "-m" "m"] extra) :stdin "Task"}
              (sut/step-command! {:plugin "opencode"}
                                 (assoc harness :extra-params extra)
-                                :reviewer agent "Task"))))))
+                                :reviewer agent "Task" "r"))))))
 
 (deftest profiles-carry-the-agent-skills
   (let [agent {:model "m" :skills [:acd :team/review]}
-        profile #(:agent-profile (sut/step-command! {:plugin %} harness :reviewer agent "Task"))]
+        profile #(:agent-profile (sut/step-command! {:plugin %} harness :reviewer agent "Task" "r"))]
     (is (= (str "---\nmode: primary\ndescription: \"Switchfield agent :reviewer\""
                 "\nmodel: \"m\"\npermissions:"
                 "\n  - {action: skill, resource: \"*\", effect: deny}"
@@ -68,6 +68,31 @@
            (:resources (json/read-str (:contents (profile "kiro")) :key-fn keyword))))))
 
 (deftest native-agent-names-include-the-namespace
-  (let [command #(sut/step-command! {:plugin "kiro"} harness % {:model "m"} "Task")]
+  (let [command #(sut/step-command! {:plugin "kiro"} harness % {:model "m"} "Task" "r")]
     (is (= "switchfield-team_2f_reviewer" (peek (:argv (command :team/reviewer)))))
     (is (not= (:argv (command :team/reviewer)) (:argv (command :team_2f_reviewer))))))
+
+(deftest step-command-delivers-declared-skills
+  (doseq [plugin ["codex" "crush"]]
+    (testing plugin
+      (let [h {:command plugin :model {:parameter "-m"}}
+            c (sut/step-command! {:plugin plugin} h :a {:model "m" :skills [:acd :team/review]} "Task" "r1")]
+        (is (= (str "Task\n\n## Skills\n\nBefore you start, read and follow each of these:\n"
+                    "- .agents/skills/acd/SKILL.md\n- .agents/skills/team/review/SKILL.md")
+               (:stdin c)))
+        (is (= {:directory [".agents" "skills"] :ids [:acd :team/review]} (:skill-copy c)))
+        (is (not-any? #{"--skills"} (:argv c))))
+      (let [c (sut/step-command! {:plugin plugin} {:command plugin} :a {:skills []} "Task" "r1")]
+        (is (= "Task" (:stdin c)))
+        (is (not (contains? c :skill-copy)))))))
+
+(deftest hermes-skills-are-run-scoped
+  (let [h {:command "hermes" :skill {:parameter "--skills" :plural true}}
+        c (sut/step-command! {:plugin "hermes"} h :a {:skills [:acd :team/review]} "Task" "r1")]
+    (is (= ["--skills" "switchfield/r1/acd" "--skills" "switchfield/r1/team/review"]
+           (vec (take-last 4 (:argv c)))))
+    (is (= "Task" (:stdin c)))
+    (is (= {:home-env "HERMES_HOME" :home ".hermes" :directory ["skills" "switchfield" "r1"]
+            :profile-flags #{"-p" "--profile"} :active-profile "active_profile"
+            :ids [:acd :team/review]}
+           (:skill-copy c)))))

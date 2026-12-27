@@ -2,9 +2,16 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]]
+            [clojure.test :refer [deftest is testing use-fixtures]]
+            [selfdidactic.harness :as harness]
             [selfdidactic.ui.model :as model]
             [selfdidactic.ui.timetable-service :as svc]))
+
+(def ^:private real-command-found? harness/command-found?)
+
+(use-fixtures :each
+  ;; The example harnesses name real agent CLIs, which CI does not install.
+  (fn [t] (with-redefs [harness/command-found? (constantly true)] (t))))
 
 (defn- project
   "A temp project whose repo-wide .switchfield/ holds the example fragments."
@@ -251,7 +258,7 @@
 
 (deftest builtin-harnesses-are-defaults-and-read-only
   (let [root (project) v (svc/view root "main")]
-    (is (= [:claude :codex :hermes :kiro :opencode] (:builtin v)))
+    (is (= [:claude :codex :crush :hermes :kiro :opencode] (:builtin v)))
     (is (every? #(get-in v [:merged :harnesses %]) [:hermes :kiro :opencode]))
     (doseq [op [{:op :assoc-in :path [:harnesses :kiro :extra-params] :value ["x"]}
                 {:op :dissoc-in :path [:harnesses :hermes]}]]
@@ -270,11 +277,12 @@
     (is (= base (harness)) "removing the override restores the default")))
 
 (deftest the-view-says-which-harness-programs-are-there
-  (let [root (project)
-        r (svc/apply-ops! root "main" [{:op :assoc-in :path [:harnesses :mine] :value {:command "sh"}}
-                                       {:op :assoc-in :path [:harnesses :gone] :value {:command "/no/such/program"}}])]
-    (is (= {:mine true :gone false} (select-keys (:found r) [:mine :gone])))
-    (is (= (:found r) (:found (svc/view root "main"))))))
+  (with-redefs [harness/command-found? real-command-found?]
+    (let [root (project)
+          r (svc/apply-ops! root "main" [{:op :assoc-in :path [:harnesses :mine] :value {:command "sh"}}
+                                         {:op :assoc-in :path [:harnesses :gone] :value {:command "/no/such/program"}}])]
+      (is (= {:mine true :gone false} (select-keys (:found r) [:mine :gone])))
+      (is (= (:found r) (:found (svc/view root "main")))))))
 
 (deftest used-items-cannot-be-deleted
   (let [root (project)
@@ -290,3 +298,35 @@
     (testing "unused items delete"
       (svc/apply-ops! root "main" [{:op :assoc-in :path [:prompts :spare] :value {:path "prompts/spare.md"}}])
       (is (nil? (:error (del [:prompts :spare])))))))
+
+(deftest removing-an-override-may-leave-an-agent-broken
+  (let [root (project)]
+    (spit (io/file root ".switchfield/s.edn") (pr-str {:agents {:reviewer {:skills [:only-here]}}}))
+    (.mkdirs (io/file root ".switchfield/main"))
+    (spit (io/file root ".switchfield/main/s.edn") (pr-str {:skills {:only-here {:path "skills/o"}}}))
+    (let [v (svc/remove-override! root "main" [:skills :only-here])]
+      (is (nil? (:error v)))
+      (is (some #(= :unknown-skill (:problem %)) (:pipeline-problems v))))))
+
+(deftest save-text-keeps-used-skills
+  (let [root (project)
+        file ".switchfield/s.edn"
+        text #(slurp (io/file root file))
+        defined {:skills {:acd {:path "skills/a"}}
+                 :agents {:reviewer {:skills [:acd]} :implementer {:skills [:acd]}}}]
+    (spit (io/file root file) (pr-str defined))
+    (is (= {:error "acd is in use by agents: implementer, reviewer"}
+           (svc/save-text! root "main" file (pr-str (dissoc defined :skills)))))
+    (is (= (pr-str defined) (text)) "nothing written")
+    (spit (io/file root ".switchfield/t.edn") (pr-str {:skills {:acd {:path "skills/b"}}}))
+    (is (nil? (:error (svc/save-text! root "main" file (pr-str (dissoc defined :skills))))))
+    (io/delete-file (io/file root ".switchfield/t.edn"))
+    (spit (io/file root file) (pr-str defined))
+    (is (nil? (:error (svc/save-text! root "main" file "{}"))) "references removed with it")))
+
+(deftest save-text-can-repair-a-malformed-skills-section
+  (let [root (project)
+        file ".switchfield/s.edn"]
+    (spit (io/file root file) "{:skills [:a]}")
+    (is (nil? (:error (svc/save-text! root "main" file "{}"))))
+    (is (= "{}" (slurp (io/file root file))))))

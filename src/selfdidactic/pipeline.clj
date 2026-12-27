@@ -265,7 +265,7 @@
 (defn step-command
   "Calculate {:command {:argv :stdin}} for a step, or {:problem ...} when the
   plugin rejects it (e.g. skills opencode cannot take). Never throws."
-  [{:keys [config timetable prompt-texts spec work-dir]} i step context]
+  [{:keys [config timetable prompt-texts spec work-dir run-id]} i step context]
   (let [agent   (get-in timetable [:agents (:agent step)])
         harness (-> (get-in timetable [:harnesses (:harness agent)])
                     (update :command harness/expand-home (System/getProperty "user.home")))
@@ -274,7 +274,8 @@
       {:command (plugins/step-command!
                  config harness (:agent step) agent
                  (compose-prompt {:prompt-text text :spec spec :context context
-                                  :work-dir work-dir :writes (:writes agent)}))}
+                                  :work-dir work-dir :writes (:writes agent)})
+                 run-id)}
       (catch clojure.lang.ExceptionInfo e
         {:problem {:problem :command :step i :message (str (:agent step) " on harness "
                                                            (:harness agent) ": " (.getMessage e))}}))))
@@ -412,6 +413,30 @@
        [{:problem :unreadable-prompt :step i :prompt prompt
          :message (:error (get prompt-texts prompt))}]))))
 
+(defn readiness-problems
+  "Calculate what would stop step i's agent from finishing. facts, read
+  beforehand: {:skill-folders {id bool} :programs {harness bool}}. A fact that
+  is absent is not a problem."
+  [timetable {:keys [skill-folders programs]} i {agent-name :agent}]
+  (when-let [{:keys [harness skills]} (get-in timetable [:agents agent-name])]
+    (let [command (get-in timetable [:harnesses harness :command])
+          problem (fn [kind extra message]
+                    (merge {:problem kind :step i :agent agent-name :message message} extra))]
+      (vec
+       (concat
+        (for [s skills
+              :let [who (str "skill " (name s))
+                    fix (str " or remove it from agent " (name agent-name))]
+              :when (or (not (get-in timetable [:skills s])) (false? (get skill-folders s)))]
+          (if (get-in timetable [:skills s])
+            (problem :missing-skill-folder {:skill s}
+                     (str who " has no folder with a SKILL.md: restore it" fix))
+            (problem :unknown-skill {:skill s} (str who " is not defined: define it" fix))))
+        (when (false? (get programs harness))
+          [(problem :harness-not-found {:harness harness :command command}
+                    (str "program " command " was not found: install it or set the command of harness "
+                         (name harness)))]))))))
+
 (defn- command-step-problems [i step]
   (let [{:keys [args artifact] :as command} (:command step)]
     (concat
@@ -484,7 +509,7 @@
   when runnable). ctx: :config :timetable :pipeline-name :branch :spec
   :prompt-texts, :writes-fs ({prefix :dir|:file|:missing}, what exists on
   disk for each of the writes list), and for a saved run :saved-run
-  :restart? and :resume-plan."
+  :restart? and :resume-plan, and :facts (see readiness-problems)."
   [{:keys [timetable pipeline-name branch prompt-texts writes-fs] :as ctx}]
   (let [steps (get-in timetable [:pipelines pipeline-name :steps])]
     (vec
@@ -500,6 +525,7 @@
         (concat
          (mapcat (fn [i step] (reference-problems timetable prompt-texts i step))
                  (range) steps)
+         (mapcat (fn [i step] (readiness-problems timetable (:facts ctx) i step)) (range) steps)
          (mapcat (fn [i step] (redirect-problems steps i step)) (range) steps)
          (mapcat (fn [i step] (concurrent-problems timetable i step)) (range) steps)
          (agent-problems timetable steps)

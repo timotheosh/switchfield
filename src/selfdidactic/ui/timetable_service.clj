@@ -55,7 +55,14 @@
                     acc data))
           {} frags))
 
-(defn- view* [root frags]
+(defn- dirs-of
+  "The directories prompt and skill paths are relative to, lowest first."
+  [root branch]
+  (cond-> [(str (io/file root ".switchfield"))]
+    (branch-dir-ok? root branch)
+    (conj (str (io/file root ".switchfield" (pipeline/encode-branch branch))))))
+
+(defn- view* [root branch frags]
   (let [frags (map parse frags)
         merged (apply timetable/merge-timetables timetable/builtin (keep :data frags))]
     {:merged    merged
@@ -69,6 +76,9 @@
      :pipeline-problems
      (vec (for [[pname {:keys [steps]}] (:pipelines merged)
                 p (try (doall (concat (mapcat #(pipeline/reference-problems merged {} %1 %2) (range) steps)
+                                      (let [facts (runner/readiness-facts
+                                                   root (dirs-of root branch) merged pname)]
+                                        (mapcat #(pipeline/readiness-problems merged facts %1 %2) (range) steps))
                                       (mapcat #(pipeline/redirect-problems steps %1 %2) (range) steps)
                                       (mapcat #(pipeline/concurrent-problems merged %1 %2) (range) steps)
                                       (pipeline/agent-problems merged steps)))
@@ -77,7 +87,7 @@
             (assoc p :pipeline pname)))
      :owners    (update-vals (owners frags) #(assoc % :winner (peek (:defined-in %))))}))
 
-(defn view [root branch] (view* root (fragment-files root branch)))
+(defn view [root branch] (view* root branch (fragment-files root branch)))
 
 (defn- write!
   "Write the named fragments; nil on success, or {:error} with nothing written
@@ -137,6 +147,20 @@
                 {:frags (:frags r) :files (conj files (:file r))})))
           {:frags (fragment-files root branch) :files #{}} ops)))
 
+(defn- in-use-message [root nm refs]
+  (str (name nm) " is in use by " (if (= :agents root) "pipelines" "agents")
+       ": " (clojure.string/join ", " (map name refs))))
+
+(defn- removed-skill-error
+  "A message when a skill defined before is gone after and an agent still
+  uses it, else nil."
+  [before after]
+  (first (for [nm (when (map? (:skills before)) (keys (:skills before)))
+               :when (not (contains? (:skills after) nm))
+               :let [refs (model/used-by after :skills nm)]
+               :when (seq refs)]
+           (in-use-message :skills nm refs))))
+
 (defn- in-use-error
   "A message when an op deletes a whole agent, prompt, skill or harness that a
   defined pipeline or agent still refers to, else nil."
@@ -146,8 +170,7 @@
                :let [[root nm] path
                      refs (model/used-by merged root nm)]
                :when (seq refs)]
-           (str (name nm) " is in use by " (if (= :agents root) "pipelines" "agents")
-                ": " (clojure.string/join ", " (map name refs))))))
+           (in-use-message root nm refs))))
 
 (defn apply-ops!
   "Apply ops in order to the fragment that owns each path; write only if all apply."
@@ -157,7 +180,7 @@
     (if (:error r)
       r
       (or (write! root branch (:frags r) (:files r))
-          (view* root (:frags r))))))
+          (view* root branch (:frags r))))))
 
 (defn preview-ops
   "What apply-ops! would produce, without writing: {:view :files [rel ...]} or {:error}."
@@ -165,11 +188,9 @@
   (let [r (run-ops root branch ops)]
     (if (:error r)
       r
-      (let [v (view* root (:frags r))
+      (let [v (view* root branch (:frags r))
             merged (:merged v)
-            dirs (cond-> [(str (io/file root ".switchfield"))]
-                   (branch-dir-ok? root branch)
-                   (conj (str (io/file root ".switchfield" (pipeline/encode-branch branch)))))
+            dirs (dirs-of root branch)
             prompt-problems
             (mapcat (fn [pname]
                       (try
@@ -190,9 +211,12 @@
     (cond
       (not-any? #(= file (:file %)) frags) {:error (str "unknown fragment " file)}
       bad {:error bad}
-      :else (let [frags (mapv #(if (= file (:file %)) (assoc % :text text) %) frags)]
-              (or (write! root branch frags #{file})
-                  (view* root frags))))))
+      :else (let [before (:merged (view* root branch frags))
+                  frags (mapv #(if (= file (:file %)) (assoc % :text text) %) frags)
+                  after (view* root branch frags)]
+              (or (some->> (removed-skill-error before (:merged after)) (hash-map :error))
+                  (write! root branch frags #{file})
+                  after)))))
 
 (defn- branch-file [branch root-key]
   (str ".switchfield/" (pipeline/encode-branch branch) "/" (name root-key) ".edn"))
@@ -204,7 +228,7 @@
         file (branch-file branch root-key)
         frag (or (first (filter #(= file (:file %)) frags))
                  {:file file :dir :branch :text "{}"})
-        value (get-in (:merged (view* root frags)) item)
+        value (get-in (:merged (view* root branch frags)) item)
         {:keys [text unsupported]}
         (when (some? value)
           (fragments/apply-op (:text frag) {:op :assoc-in :path item :value value}))]
@@ -216,7 +240,7 @@
       :else (let [frags (order (conj (vec (remove #(= file (:file %)) frags))
                                      (assoc frag :text text)))]
               (or (write! root branch frags #{file})
-                  (view* root frags))))))
+                  (view* root branch frags))))))
 
 (defn remove-override!
   "Remove the item from every branch fragment that defines it."
@@ -229,4 +253,4 @@
       {:error u}
       (let [out (mapv #(if-let [r (res (:file %))] (assoc % :text (:text r)) %) frags)]
         (or (write! root branch out (set (keys res)))
-            (view* root out))))))
+            (view* root branch out))))))

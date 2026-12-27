@@ -58,6 +58,7 @@ Supported agent harnesses:
 - [[file:doc/plugins/opencode.org][opencode]]
 - [[file:doc/plugins/claude.org][Claude Code]]
 - [[file:doc/plugins/codex.org][Codex]]
+- [[file:doc/plugins/crush.org][Crush]] (approves every permission request)
 - [[file:doc/plugins/hermes.org][Hermes]]
 - [[file:doc/plugins/kiro.org][Kiro]]
 
@@ -209,7 +210,7 @@ Windows and macOS users are welcome in the
 - [[file:doc/manual.org#running-a-pipeline][Pipeline execution]], commands, concurrent reviews, and repair loops
 - [[file:doc/manual.org#run-worktrees][Worktrees]] and [[file:doc/manual.org#resuming-and-restarting-a-run][resuming or restarting]]
 - [[file:doc/manual.org#remote-execution-state][Remote execution state]]
-- Harness plugins: [[file:doc/plugins/opencode.org][opencode]], [[file:doc/plugins/hermes.org][Hermes]], [[file:doc/plugins/kiro.org][Kiro]], [[file:doc/plugins/claude.org][Claude Code]], [[file:doc/plugins/codex.org][Codex]], and [[file:doc/plugins/writing-a-plugin.org][writing a plugin]]
+- Harness plugins: [[file:doc/plugins/opencode.org][opencode]], [[file:doc/plugins/hermes.org][Hermes]], [[file:doc/plugins/kiro.org][Kiro]], [[file:doc/plugins/claude.org][Claude Code]], [[file:doc/plugins/codex.org][Codex]], [[file:doc/plugins/crush.org][Crush]], and [[file:doc/plugins/writing-a-plugin.org][writing a plugin]]
 
 ** Development
 :PROPERTIES:

@@ -8,14 +8,17 @@
   {1   :error
    143 :interrupted})
 
+(def skills
+  "Neither a skills flag nor an agent file: skills are copied where the tool
+  keeps a project's, and the prompt names them."
+  {:directory [".agents" "skills"]})
+
 (defn build-command
   "Calculate the codex command for running one agent against a prompt:
   {:argv [...] :stdin prompt}.
 
   Always runs `codex exec`, which is non-interactive. The trailing - reads the
-  prompt from stdin. codex has no per-run agent or skills flag, so the built-in
-  harness maps no :skill and an agent with :skills is rejected; skills the
-  project keeps in .agents/skills are discovered by codex itself. The harness's
+  prompt from stdin. codex has no per-run agent or skills flag: see `skills`. The harness's
   :extra-params (sandbox) are passed through verbatim."
   [harness agent prompt]
   (when-not (and (string? prompt) (seq prompt))

@@ -20,4 +20,10 @@
   {:command "codex"
    :model {:parameter "-m"}
    ;; Shell commands run inside this sandbox; writes stay in the work dir.
-   :extra-params ["--sandbox" "workspace-write"]}}}
+   :extra-params ["--sandbox" "workspace-write"]}
+  :crush
+  {:command "crush"
+   :model {:parameter "-m"}
+   ;; WARNING: crush run approves every permission request. -y only makes it
+   ;; refuse commands it classes as dangerous.
+   :extra-params ["-y"]}}}
