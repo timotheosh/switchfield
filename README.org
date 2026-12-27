@@ -51,7 +51,15 @@ suite, or create your own pipeline.
 Switchfield runs agents through those tools; install and authenticate the tool
 and configure access to your chosen models separately. The Switchfield JAR does
 not include a coding agent or model service. The example =development= pipeline
-uses [[file:doc/plugins/opencode.org][opencode]]; plugins also support [[file:doc/plugins/claude.org][Claude Code]], [[file:doc/plugins/codex.org][Codex]], [[file:doc/plugins/hermes.org][Hermes]] and [[file:doc/plugins/kiro.org][Kiro]].
+uses =opencode=.
+
+Supported agent harnesses:
+
+- [[file:doc/plugins/opencode.org][opencode]]
+- [[file:doc/plugins/claude.org][Claude Code]]
+- [[file:doc/plugins/codex.org][Codex]]
+- [[file:doc/plugins/hermes.org][Hermes]]
+- [[file:doc/plugins/kiro.org][Kiro]]
 
 By default, runs use a separate Git worktree and branch created from =HEAD=.
 Switchfield commits completed stages there, keeps logs and execution history,
@@ -299,13 +307,14 @@ from GitHub Actions.
 
 ** Roadmap
 
-*** TODO Evaluate MVStore for the default local backend
+*** TODO Mature the JVM-only MVStore backend
 
-Datalevin remains the default; MVStore is selectable for JVM-only local storage.
-Measure large-history performance and provide a migration path for existing
-Datalevin state before changing the default. Verify headless operation on
-FreeBSD and OmniOS as well as the current release platforms. JavaFX desktop
-portability is a separate concern.
+Retain Datalevin's Datalog and transaction preparation, with native Datalevin
+storage and JVM-only MVStore as selectable local backends. Improve MVStore's
+large-history performance and add migration between the local backends. Verify
+headless operation on FreeBSD and OmniOS as well as the current release platforms
+before reconsidering the default. JavaFX desktop portability is a separate
+concern.
 
 ** License
 :PROPERTIES:
