@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","cwd":"/work","model":"claude-haiku-4-5-20251001","permissionMode":"acceptEdits"}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Read the file first."}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Reading a.txt."},{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"a.txt"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"hello"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"Done.","permission_denials":[{"tool_name":"Bash","tool_use_id":"toolu_2","tool_input":{"command":"touch c.txt"}}]}
