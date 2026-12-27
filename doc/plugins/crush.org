@@ -43,9 +43,10 @@ command may leave the agent working (not tested).
 
 ** Limits
 - No live view of thoughts or tool calls: Crush prints only the reply text.
-- *An agent with =:skills= is rejected*, as Crush has no per-run way to select
-  them. Skills committed to the project (=.agents/skills/=, =.crush/skills/=)
-  are found by Crush itself.
+- An agent's =:skills= are copied into the work dir's =.agents/skills/= before
+  the step, replacing files of the same name, and the prompt ends with each
+  =SKILL.md= to read. The agent can also see other skills there, in
+  =.crush/skills/= and your own.
 - Crush keeps its sessions in =.crush/= in the work directory, which ignores
   itself in Git.
 

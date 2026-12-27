@@ -26,9 +26,11 @@ The command is =codex exec --json [-m model] [extra-params] -=, with the prompt
 on stdin. A ChatGPT login offers only some models.
 
 ** Skills
-Codex has no per-run agent or skills flag, so *an agent with =:skills= is
-rejected*. Skills committed to the project's =.agents/skills/= are found by
-Codex itself, as are your own.
+Codex has no per-run agent or skills flag, so before the step Switchfield copies
+the agent's =:skills= into the work dir's =.agents/skills/=, replacing files of
+the same name, and ends the prompt with each =SKILL.md= to read. This delivers
+skills but does not restrict: the agent can also see other skills in that folder
+and your own.
 
 ** Permissions
 =codex exec= never asks for approval. Under =workspace-write= it runs shell

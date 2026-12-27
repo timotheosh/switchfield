@@ -290,3 +290,35 @@
     (testing "unused items delete"
       (svc/apply-ops! root "main" [{:op :assoc-in :path [:prompts :spare] :value {:path "prompts/spare.md"}}])
       (is (nil? (:error (del [:prompts :spare])))))))
+
+(deftest removing-an-override-may-leave-an-agent-broken
+  (let [root (project)]
+    (spit (io/file root ".switchfield/s.edn") (pr-str {:agents {:reviewer {:skills [:only-here]}}}))
+    (.mkdirs (io/file root ".switchfield/main"))
+    (spit (io/file root ".switchfield/main/s.edn") (pr-str {:skills {:only-here {:path "skills/o"}}}))
+    (let [v (svc/remove-override! root "main" [:skills :only-here])]
+      (is (nil? (:error v)))
+      (is (some #(= :unknown-skill (:problem %)) (:pipeline-problems v))))))
+
+(deftest save-text-keeps-used-skills
+  (let [root (project)
+        file ".switchfield/s.edn"
+        text #(slurp (io/file root file))
+        defined {:skills {:acd {:path "skills/a"}}
+                 :agents {:reviewer {:skills [:acd]} :implementer {:skills [:acd]}}}]
+    (spit (io/file root file) (pr-str defined))
+    (is (= {:error "acd is in use by agents: implementer, reviewer"}
+           (svc/save-text! root "main" file (pr-str (dissoc defined :skills)))))
+    (is (= (pr-str defined) (text)) "nothing written")
+    (spit (io/file root ".switchfield/t.edn") (pr-str {:skills {:acd {:path "skills/b"}}}))
+    (is (nil? (:error (svc/save-text! root "main" file (pr-str (dissoc defined :skills))))))
+    (io/delete-file (io/file root ".switchfield/t.edn"))
+    (spit (io/file root file) (pr-str defined))
+    (is (nil? (:error (svc/save-text! root "main" file "{}"))) "references removed with it")))
+
+(deftest save-text-can-repair-a-malformed-skills-section
+  (let [root (project)
+        file ".switchfield/s.edn"]
+    (spit (io/file root file) "{:skills [:a]}")
+    (is (nil? (:error (svc/save-text! root "main" file "{}"))))
+    (is (= "{}" (slurp (io/file root file))))))

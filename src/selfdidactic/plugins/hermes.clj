@@ -7,6 +7,13 @@
   {1   :failed
    130 :interrupted})
 
+(def skills
+  "`--skills` finds only skills installed for hermes, so each run copies its
+  own under hermes' home, in :directory/<run id>, and removes them after."
+  {:home-env "HERMES_HOME" :home ".hermes" :directory ["skills" "switchfield"]
+   ;; A profile, chosen by flag or `hermes profile use`, moves the home.
+   :profile-flags #{"-p" "--profile"} :active-profile "active_profile"})
+
 (defn build-command
   "Calculate the hermes command for running one agent against a prompt:
   {:argv [...] :stdin prompt}.

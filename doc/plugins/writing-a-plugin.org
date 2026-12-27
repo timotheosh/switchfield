@@ -117,7 +117,7 @@ flag that keeps it in the command's own process (opencode: =--standalone=).
 :END:
 
 An agent's =:skills= must reach the tool or be rejected loudly; a plugin must
-never drop them. Three ways exist:
+never drop them. The ways that exist:
 
 - A flag: map =:skill= in the harness and splice =flag-args= into the command
   (hermes). Without the mapping an agent with skills is a configuration problem
@@ -129,6 +129,16 @@ never drop them. Three ways exist:
 
 For the profile ways, give =:skills-directory= and Switchfield copies the
 skill folders there.
+
+A tool with no agent files declares where it takes skills from, and Switchfield
+copies them there before the step:
+
+- =(def skills {:directory [".agents" "skills"]})= copies into the work dir and
+  ends the prompt with each =SKILL.md= to read (Codex, Crush). =build-command=
+  then sees the agent without =:skills=.
+- Adding =:home-env= and =:home= copies under the tool's home instead, in
+  =:directory/<run id>=, removed when the run ends. =build-command= sees each
+  skill as =switchfield/<run id>/<name>= for its flag (hermes).
 
 ** The built-in harness
 :PROPERTIES:
@@ -188,7 +198,7 @@ the real binary.
 - [ ] =translate=, tested on captured output, if the tool prints structured events.
 - [ ] =exit-reasons= probed from the real binary.
 - [ ] =agent-profile= (and =:skills-directory=) if the tool reads agent files.
-- [ ] Skills delivered or rejected.
+- [ ] Skills delivered (flag, profile or =skills= var) or rejected.
 - [ ] =builtin= harness in =timetable.clj=.
 - [ ] =doc/plugins/<name>.org=, linked from the README's plugin list.
 - [ ] =<name>_test.clj=; =contract_test.clj= passes untouched.

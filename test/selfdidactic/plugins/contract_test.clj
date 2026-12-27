@@ -110,7 +110,7 @@
   "Perform step-command! for skills, as data."
   [plugin skills]
   (try (let [c (plugins/step-command! {:plugin plugin} (harness-for plugin) :agent-x
-                                      {:model "provider/model" :skills skills} prompt)]
+                                      {:model "provider/model" :skills skills} prompt "r")]
          {:command (select-keys c [:argv :stdin]) :profile (:agent-profile c)})
        (catch clojure.lang.ExceptionInfo _ {:threw? true})))
 

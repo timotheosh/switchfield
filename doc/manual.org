@@ -191,6 +191,13 @@ harnesses or prompts; an agent step that names an agent, harness or prompt the
 timetable lacks is reported per pipeline (=:unknown-agent=, =:unknown-harness=,
 =:unknown-prompt=) before it runs.
 
+Before a run starts, every problem in the pipeline is listed and nothing runs
+until all are fixed: an agent's undefined skill (=:unknown-skill=), a skill
+folder without a =SKILL.md= (=:missing-skill-folder=), or a harness program that
+is not found (=:harness-not-found=). Switchfield delivers an agent's skills the
+way its harness plugin takes them; see the plugin pages. A skill an agent uses
+cannot be deleted in the editor.
+
 Validation is structural only: references between sections (an agent's
 harness, its prompt) are not checked. A failure throws =ex-info= whose
 data lists the =:problems=.
@@ -498,7 +505,8 @@ with =--auto= and can still write outside the repository or to ignored paths.
 Exit =1= means no process was started: the config would not load, or the
 pipeline has problems (unknown references, bad =:writes=, a skills mismatch,
 a held lock...). Exit =3= is only for a step that passed that validation and
-then failed to run, including an agent binary that cannot be launched.
+then failed to run, including an agent binary that was found but could not be
+launched.
 
 When one step both breaks its jurisdiction and fails as a process,
 violations win. An attempt with violations is rolled back and retried even

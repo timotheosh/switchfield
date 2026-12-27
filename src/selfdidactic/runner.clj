@@ -227,20 +227,88 @@
   (when-let [path (get-in timetable [:skills id :path])]
     (->> dirs (map #(io/file % path)) (filter #(.isDirectory ^File %)) last)))
 
-(defn- copy-tree! [^Path from ^Path to]
-  (with-open [paths (Files/walk from (make-array FileVisitOption 0))]
+(defn readiness-facts
+  "Read what a pipeline needs from disk before it can run: whether each of its
+  agents' defined skills has a folder with a SKILL.md, and whether each of their
+  harness programs can be started."
+  [root dirs timetable pipeline-name]
+  (let [agents (keep #(get-in timetable [:agents (:agent %)])
+                     (get-in timetable [:pipelines pipeline-name :steps]))]
+    {:skill-folders (into {} (for [id (distinct (mapcat :skills agents))
+                                   :when (get-in timetable [:skills id])]
+                               [id (boolean (some-> (skill-source dirs timetable id)
+                                                    (io/file "SKILL.md")
+                                                    .isFile))]))
+     :programs (into {} (for [id (distinct (keep :harness agents))
+                              :let [harness (get-in timetable [:harnesses id])]
+                              :when harness]
+                          [id (harness/command-found? root (str (:command harness)))]))}))
+
+(defn- refuse-links!
+  "Throw unless no directory between base and path is a symlink, so a copy
+  cannot be redirected outside base."
+  [^Path base ^Path path]
+  (doseq [^Path p (take-while #(and % (not= base %)) (iterate #(.getParent ^Path %) path))]
+    (when (Files/isSymbolicLink p)
+      (throw (IOException. (str "Not copying through a symlink: " p))))))
+
+(defn- copy-tree!
+  "Copy from over to, following links in the source; check is called with each
+  directory before it is written."
+  [^Path from ^Path to check]
+  (with-open [paths (Files/walk from (into-array FileVisitOption [FileVisitOption/FOLLOW_LINKS]))]
     (doseq [^Path p (iterator-seq (.iterator paths))
-            :let [target (.resolve to (str (.relativize from p)))]]
+            :let [target (.resolve to (str (.relativize from p)))
+                  _ (check (if (Files/isDirectory p (make-array LinkOption 0))
+                             target
+                             (.getParent target)))]]
       (if (Files/isDirectory p (make-array LinkOption 0))
         (Files/createDirectories target (make-array FileAttribute 0))
         (Files/copy p target ^"[Ljava.nio.file.CopyOption;" (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))))))
 
+(defn environment [] (into {} (System/getenv)))
+
+(defn- flag-value
+  "Calculate the value given to one of flags in argv, as `-p x` or `--p=x`."
+  [flags argv]
+  (some (fn [[a b]]
+          (let [[k v] (str/split a #"=" 2)]
+            (when (contains? flags k) (or v b))))
+        (partition-all 2 1 argv)))
+
+(defn skill-home
+  "The home the tool will read skills from when run with argv: its environment
+  variable or default, moved into a profile as the plugin's declaration says."
+  [env {:keys [home-env home profile-flags active-profile]} argv]
+  (let [base     (io/file (or (not-empty (get env home-env))
+                              (str (io/file (System/getProperty "user.home") home))))
+        profile? (= "profiles" (some-> (.getParentFile base) .getName))
+        root     (if profile? (.getParentFile (.getParentFile base)) base)
+        named    (or (flag-value profile-flags argv)
+                     (when (and active-profile (not profile?))
+                       (let [f (io/file root active-profile)]
+                         (when (.isFile f) (not-empty (str/trim (slurp f)))))))]
+    (str (case named
+           nil       base
+           "default" root
+           (io/file root "profiles" named)))))
+
+(defn remove-run-skills!
+  "Delete the run's skill folder under the tool's home, not following links."
+  [home {:keys [directory]} run-id]
+  (let [root (.toPath (apply io/file home (conj directory run-id)))]
+    (when (Files/exists root (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+      (with-open [paths (Files/walk root (make-array FileVisitOption 0))]
+        (doseq [^Path p (reverse (vec (iterator-seq (.iterator paths))))]
+          (Files/delete p))))))
+
 (defn copy-skills!
   "Copy each skill's folder into the plugin's :skills-directory under work-dir,
   where the tool discovers it, replacing files of the same name; returns the
-  folders written. Throws IOException naming a skill with no folder. A profile
-  without a :skills-directory takes none."
-  [work-dir dirs timetable {:keys [skills-directory]} skills]
+  folders written. Throws IOException naming a skill with no folder, or a
+  symlink in the way unless :follow-links?. A profile without a
+  :skills-directory takes none."
+  [work-dir dirs timetable {:keys [skills-directory follow-links?]} skills]
   (when skills-directory
     (let [base (.toAbsolutePath (.toPath (apply io/file work-dir skills-directory)))]
       (vec (for [id skills
@@ -250,7 +318,10 @@
                        dest (.normalize (.resolve base ^String (flags/arg-str id)))]]
              (do (when-not (and (.startsWith dest base) (not= dest base))
                    (throw (IOException. (str "Skill " id " escapes " base))))
-                 (copy-tree! (.toPath ^File src) dest)
+                 (copy-tree! (.toPath ^File src) dest
+                             (if follow-links?
+                               (fn [_])
+                               #(refuse-links! (.toAbsolutePath (.toPath (io/file work-dir))) %)))
                  (str dest)))))))
 
 (defn generate-agent-profiles!
@@ -267,7 +338,7 @@
               (for [id (distinct (keep :agent (get-in timetable [:pipelines pipeline-name :steps])))
                     :let [agent   (get-in timetable [:agents id])
                           harness (get-in timetable [:harnesses (:harness agent)])
-                          profile (:agent-profile (plugins/step-command! config harness id agent "-"))]
+                          profile (:agent-profile (plugins/step-command! config harness id agent "-" nil))]
                     :when profile
                     :let [{:keys [directory suffix id]} profile
                           target (str (apply io/file root (conj (vec directory) (str id suffix))))]
@@ -310,14 +381,26 @@
      :capture (when (pipeline/stream? (:artifact cmd)) (:artifact cmd))
      :artifact (when (string? (:artifact cmd)) (:artifact cmd))
      :launch-error (or (:message problem)
-                       (when-let [profile (:agent-profile command)]
-                         (try
-                           (write-agent-profile! work-dir profile)
-                           (copy-skills! work-dir (or (:timetable-dirs ctx) [(:dir ctx)])
-                                         timetable profile (:skills agent))
-                           nil
-                           (catch IOException e
-                             (str "Cannot write agent profile: " (.getMessage e))))))}))
+                       (try
+                         (let [dirs (or (:timetable-dirs ctx) [(:dir ctx)])]
+                           (when-let [profile (:agent-profile command)]
+                             (write-agent-profile! work-dir profile)
+                             (copy-skills! work-dir dirs timetable profile (:skills agent)))
+                           (when-let [{:keys [directory ids home] :as copy} (:skill-copy command)]
+                             (let [base (if home
+                                          (skill-home (environment) copy (:argv command))
+                                          work-dir)]
+                               ;; recorded first, so a partial copy is removed too
+                               (when home (swap! (:skill-homes ctx) conj base))
+                               ;; a tool's own home may well be linked in
+                               (copy-skills! base dirs timetable
+                                             {:skills-directory directory :follow-links? (boolean home)}
+                                             ids)))
+                           nil)
+                         (catch IOException e
+                           (str "Cannot write agent profile or skills: " (.getMessage e)))
+                         (catch java.io.UncheckedIOException e
+                           (str "Cannot write agent profile or skills: " (.getMessage e)))))}))
 
 (defn- read-reply
   "Calculate a run whose :out is the reply in the harness's events and whose
@@ -736,6 +819,7 @@
         eb       (when branch (pipeline/encode-branch branch))
         probe?   (and (:worktree? ctx) root eb)
         ctx      (assoc ctx
+                        :skill-homes (atom #{})
                         :writes writes :store store :run-id run-id :eb eb :restart? restart?
                         :saved-run saved
                         :saved (when adopt? saved)
@@ -745,6 +829,7 @@
                                   run-id)
                         :writes-fs (if root (inspect-writes root writes) {})
                         :prompt-texts (if dir (read-prompts (or (:timetable-dirs ctx) [dir]) timetable pipeline-name) {})
+                        :facts (when dir (readiness-facts root (or (:timetable-dirs ctx) [dir]) timetable pipeline-name))
                         :dirty-paths (when probe? (git/dirty-paths root))
                         :worktree-facts (when probe? (worktree-facts root eb run-id)))
         ctx      (assoc ctx :fingerprints (stage-fingerprints ctx))
@@ -757,4 +842,10 @@
       (let [{:keys [lock problem]} (acquire-lock! dir force-unlock?)]
         (if problem
           {:status :problems :problems [problem]}
-          (with-stopping ctx #(.delete ^File lock) execute!))))))
+          (with-stopping ctx
+            (fn []
+              (try (let [decl (plugins/skills-declaration (:config ctx))]
+                     (doseq [home @(:skill-homes ctx)]
+                       (remove-run-skills! home decl run-id)))
+                   (finally (.delete ^File lock))))
+            execute!))))))

@@ -61,8 +61,14 @@ plugin = "hermes"
    :writes []}}}
 #+end_src
 
-Skills are named in the timetable's =:skills= section and passed to hermes by
-name.
+Skills are named in the timetable's =:skills= section. =--skills= finds only
+skills installed for hermes, so for each run Switchfield copies the agent's
+skills into =~/.hermes/skills/switchfield/<run id>/= (under =HERMES_HOME= when
+set, and inside the profile when one is active or named with =-p=), passes
+=--skills switchfield/<run id>/<name>=, and removes that folder
+when the run ends. Your own skills and settings are untouched; other hermes
+sessions can see the run's skills while it is going. A run that is killed
+outright can leave its folder behind; it is safe to delete.
 
 ** How it runs
 :PROPERTIES:

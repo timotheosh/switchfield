@@ -8,14 +8,18 @@
   {1   :error
    143 :interrupted})
 
+(def skills
+  "Neither a skills flag nor an agent file: skills are copied where the tool
+  keeps a project's, and the prompt names them."
+  {:directory [".agents" "skills"]})
+
 (defn build-command
   "Calculate the crush command for running one agent against a prompt:
   {:argv [...] :stdin prompt}.
 
   Always runs `crush run --quiet`, which approves every permission request. The
   prompt goes on stdin, which avoids argv length limits and prompts that look
-  like flags. crush has no per-run skills flag, so the built-in harness maps no
-  :skill and an agent with :skills is rejected. The harness's :extra-params
+  like flags. crush has no per-run skills flag: see `skills`. The harness's :extra-params
   (-y) are passed through verbatim. It prints plain text, so there is no
   `translate`."
   [harness agent prompt]

@@ -252,12 +252,14 @@
       (is (= :success (:status r)))))
   (testing "an agent that cannot be started is a step failure, not a problem"
     (let [env (setup!)
-          r   (run-it! env {:impl (script-agent "true" :harness :ghost)} [step-impl])]
+          r   (with-redefs [harness/command-found? (constantly true)]
+                (run-it! env {:impl (script-agent "true" :harness :ghost)} [step-impl]))]
       (is (= :step-failed (:status r)))
       (is (= [:harness-error] (map :process (attempts r))))))
   (testing "an agent that must change files but cannot be started fails with the launch error, not :no-work"
     (let [env (setup!)
-          r   (run-it! env {:impl (script-agent "true" :harness :ghost :must-change true)} [step-impl])]
+          r   (with-redefs [harness/command-found? (constantly true)]
+                (run-it! env {:impl (script-agent "true" :harness :ghost :must-change true)} [step-impl]))]
       (is (= :step-failed (:status r)))
       (is (= [:harness-error] (map :process (attempts r))))
       (is (empty? (mapcat :violations (attempts r)))))))
@@ -497,10 +499,19 @@
       (is (= :success (:status r)))
       (is (= [] (:violations (first (attempts r))))))))
 
-(defn- run-native! [env plugin prompt & {:keys [skills defined]}]
+(defmacro ^:private agent-only
+  "A harness/start stub for the agent's command; git still runs."
+  [start [opts] & body]
+  `(fn [argv# dir# & [o#]]
+     (if (= "git" (first argv#))
+       (~start argv# dir# (or o# {}))
+       (let [~opts o#] ~@body))))
+
+(defn- run-native! [env plugin prompt & {:keys [skills defined skill-flag]}]
   (run-it! env {} [step-impl]
            {:config {:plugin plugin}
-            :timetable {:harnesses {:fake {:command plugin :model {:parameter "-m"}}}
+            :timetable {:harnesses {:fake (cond-> {:command plugin :model {:parameter "-m"}}
+                                            skill-flag (assoc :skill {:parameter "--skills" :plural true}))}
                         :agents {:impl (script-agent "m" :description prompt
                                                      :skills skills
                                                      :max-violation-retries 0)}
@@ -563,10 +574,10 @@
           (gt/put! root ".switchfield/main/skills/acd/SKILL.md" "second")
           (run-native! env plugin "I" :skills [:acd] :defined defined)
           (is (= "second" (slurp (io/file skill "SKILL.md")))))
-        (testing "a skill with no folder fails the step loudly"
+        (testing "a skill with no folder is refused before anything runs"
           (let [r (run-native! env plugin "I" :skills [:missing] :defined {:missing {:path "skills/missing"}})]
-            (is (= :step-failed (:status r)))
-            (is (str/includes? (:err (first (attempts r))) "Skill :missing has no folder"))))))))
+            (is (= :problems (:status r)))
+            (is (some #(= :missing-skill-folder (:problem %)) (:problems r)))))))))
 
 (deftest rejects-symlinked-native-profile-paths
   (doseq [relative [".kiro" ".kiro/agents/switchfield-impl.json"]]
@@ -1199,3 +1210,166 @@
       (is (= :success (:status r)))
       (is (some #(and (= :attempt (:entry %)) (= 0 (:step %)) (str/includes? (:stdin %) "FIX-ME"))
                 (drop-while #(not (:resumed? %)) (entries r)))))))
+
+(deftest run-refuses-an-unready-pipeline
+  (let [env (setup!)
+        r (run-it! env
+                   {:a {:harness :ghost :prompt :p :model "true" :writes ["src/"]}
+                    :b {:harness :fake :prompt :p :model "true" :writes ["src/"] :skills [:gone]}}
+                   [{:agent :a} {:agent :b}])]
+    (is (= :problems (:status r)))
+    (is (= #{:harness-not-found :unknown-skill}
+           (set (keep (comp #{:harness-not-found :unknown-skill} :problem) (:problems r))))
+        "every problem is listed at once")
+    (is (not (.exists (io/file (:dir env) "runs"))) "nothing ran")))
+
+(deftest readiness-facts-test
+  (let [{:keys [root dir]} (setup!)
+        _ (gt/put! root ".switchfield/main/skills/good/SKILL.md" "S")
+        _ (gt/put! root ".switchfield/main/skills/empty/other.md" "x")
+        tool (io/file root "tool")
+        _ (spit tool "#!/bin/sh\n")
+        _ (.setExecutable tool true)
+        tt {:skills {:good {:path "skills/good"} :empty {:path "skills/empty"}}
+            :harnesses {:rel {:command "./tool"} :no {:command "/definitely/not/here"}}
+            :agents {:a {:harness :rel :skills [:good :empty]} :b {:harness :no}}
+            :pipelines {:dev {:steps [{:agent :a} {:agent :b}]}}}]
+    (is (= {:skill-folders {:good true :empty false}
+            :programs {:rel true :no false}}
+           (sut/readiness-facts root [dir] tt :dev)))))
+
+(deftest skills-are-copied-before-the-agent-runs
+  (doseq [plugin ["codex" "crush"]]
+    (let [{:keys [root] :as env} (setup!)
+          skill (io/file root ".agents/skills/team/review/SKILL.md")
+          seen (atom nil)
+          start harness/start]
+      (gt/put! root ".switchfield/main/skills/review/SKILL.md" "REVIEW")
+      (with-redefs [harness/command-found? (constantly true)
+                    harness/start (agent-only start [_]
+                                    (reset! seen (when (.exists skill) (slurp skill)))
+                                    {:process :ok :exit-code 0 :out "" :err ""})]
+        (let [r (run-native! env plugin "I" :skills [:team/review]
+                             :defined {:team/review {:path "skills/review"}})]
+          (is (= :success (:status r)) plugin)
+          (is (= "REVIEW" @seen) plugin))))))
+
+(deftest a-tracked-skill-folder-is-not-a-violation
+  (let [{:keys [root] :as env} (setup!)
+        git! #(clojure.java.shell/sh "git" "-C" root "-c" "commit.gpgsign=false" %1 %2 %3)
+        start harness/start]
+    (gt/put! root ".agents/skills/acd/SKILL.md" "committed")
+    (git! "add" ".agents" "--")
+    (git! "commit" "-qm" "skill")
+    (gt/put! root ".switchfield/main/skills/acd/SKILL.md" "from switchfield")
+    (with-redefs [harness/command-found? (constantly true)
+                  harness/start (agent-only start [_]
+                                  {:process :ok :exit-code 0 :out "" :err ""})]
+      (let [r (run-native! env "codex" "I" :skills [:acd] :defined {:acd {:path "skills/acd"}})]
+        (is (= :success (:status r)))
+        (is (= [] (:violations (first (attempts r)))))
+        (is (= "from switchfield" (slurp (io/file root ".agents/skills/acd/SKILL.md"))))))))
+
+(deftest skill-home-test
+  (let [decl {:home-env "HERMES_HOME" :home ".hermes"}]
+    (is (= "/h" (sut/skill-home {"HERMES_HOME" "/h"} decl [])))
+    (is (= (str (System/getProperty "user.home") "/.hermes") (sut/skill-home {} decl [])))))
+
+(deftest hermes-skills-last-only-as-long-as-the-run
+  (doseq [[outcome status] [[{:process :ok :exit-code 0 :out "" :err ""} :success]
+                            [{:process :crashed :exit-code 1 :out "" :err ""} :step-failed]
+                            [:stop :stopped]]]
+    (let [{:keys [root dir] :as env} (setup!)
+          home (str root "-hermes")
+          skills (io/file home "skills")
+          during (atom nil)
+          start harness/start]
+      (gt/put! root ".switchfield/main/skills/acd/SKILL.md" "ACD")
+      (gt/put! home "skills/switchfield/other-run/x/SKILL.md" "other")
+      (gt/put! home "skills/mine/SKILL.md" "mine")
+      (with-redefs [sut/environment (fn [] {"HERMES_HOME" home})
+                    harness/command-found? (constantly true)
+                    harness/start
+                    (agent-only start [{:keys [stop]}]
+                      (reset! during (->> (.listFiles (io/file skills "switchfield"))
+                                          (remove #(= "other-run" (.getName %)))
+                                          (map #(slurp (io/file % "acd/SKILL.md")))
+                                          first))
+                      (if (= :stop outcome)
+                        (do (harness/stop! stop) {:process :ok :exit-code 0 :out "" :err ""})
+                        outcome))]
+        (let [r (run-native! env "hermes" "I" :skills [:acd] :defined {:acd {:path "skills/acd"}}
+                             :skill-flag true)]
+          (is (= status (:status r)))
+          (is (= "ACD" @during) "copied before the agent ran")
+          (is (= ["other-run"] (vec (.list (io/file skills "switchfield")))))
+          (is (.exists (io/file skills "mine/SKILL.md"))))))))
+
+(defn- link! [link target]
+  (io/make-parents (io/file link))
+  (java.nio.file.Files/createSymbolicLink
+   (.toPath (io/file link)) (.toPath (io/file target))
+   (make-array java.nio.file.attribute.FileAttribute 0)))
+
+(deftest hermes-home-follows-the-profile
+  (let [root (str (.getParent (io/file (:root (setup!)) "x")) "-home")
+        decl {:home-env "HERMES_HOME" :home ".hermes" :directory ["skills" "switchfield"]
+              :profile-flags #{"-p" "--profile"} :active-profile "active_profile"}
+        env {"HERMES_HOME" root}
+        home #(sut/skill-home %1 decl %2)]
+    (is (= root (home env [])))
+    (gt/put! root "active_profile" "work\n")
+    (is (= (str root "/profiles/work") (home env ["hermes" "chat"])) "sticky profile")
+    (is (= (str root "/profiles/other") (home env ["hermes" "-p" "other"])))
+    (is (= (str root "/profiles/other") (home env ["hermes" "--profile=other"])))
+    (is (= root (home env ["hermes" "--profile" "default"])))
+    (is (= (str root "/profiles/mine") (home {"HERMES_HOME" (str root "/profiles/mine")} []))
+        "a profile directory is already the home")))
+
+(deftest hermes-profile-skills-are-copied-and-removed
+  (let [{:keys [root] :as env} (setup!)
+        home (str root "-hermes")
+        copied (io/file home "profiles/work/skills/switchfield")
+        during (atom nil)
+        start harness/start]
+    (gt/put! root ".switchfield/main/skills/review/SKILL.md" "R")
+    (gt/put! home "active_profile" "work")
+    (with-redefs [sut/environment (fn [] {"HERMES_HOME" home})
+                  harness/command-found? (constantly true)
+                  harness/start (agent-only start [_]
+                                  (reset! during (some-> (first (.listFiles copied))
+                                                         (io/file "team/review/SKILL.md")
+                                                         slurp))
+                                  {:process :ok :exit-code 0 :out "" :err ""})]
+      (let [r (run-native! env "hermes" "I" :skills [:team/review]
+                           :defined {:team/review {:path "skills/review"}} :skill-flag true)]
+        (is (= :success (:status r)))
+        (is (= "R" @during))
+        (is (empty? (.list copied)))))))
+
+(deftest a-symlinked-skill-folder-is-copied-whole
+  (let [{:keys [root] :as env} (setup!)
+        start harness/start]
+    (gt/put! root ".switchfield/shared/acd/SKILL.md" "linked")
+    (link! (str root "/.switchfield/main/skills/acd") (str root "/.switchfield/shared/acd"))
+    (with-redefs [harness/command-found? (constantly true)
+                  harness/start (agent-only start [_] {:process :ok :exit-code 0 :out "" :err ""})]
+      (is (= :success (:status (run-native! env "codex" "I" :skills [:acd]
+                                            :defined {:acd {:path "skills/acd"}}))))
+      (is (= "linked" (slurp (io/file root ".agents/skills/acd/SKILL.md")))))))
+
+(deftest skills-are-not-copied-through-a-link
+  (doseq [link [".agents" ".agents/skills/acd"]]
+    (let [{:keys [root] :as env} (setup!)
+          outside (str root "-outside")
+          start harness/start
+          precious (io/file outside (if (= link ".agents") "skills/acd/SKILL.md" "SKILL.md"))]
+      (io/make-parents precious)
+      (spit precious "precious")
+      (link! (str root "/" link) outside)
+      (gt/put! root ".switchfield/main/skills/acd/SKILL.md" "new")
+      (with-redefs [harness/command-found? (constantly true)
+                    harness/start (agent-only start [_] {:process :ok :exit-code 0 :out "" :err ""})]
+        (let [r (run-native! env "codex" "I" :skills [:acd] :defined {:acd {:path "skills/acd"}})]
+          (is (= :step-failed (:status r)) link)
+          (is (= "precious" (slurp precious)) link))))))
