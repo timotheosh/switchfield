@@ -252,15 +252,36 @@
        "repository. Reading is always fine, including git log, diff and status. A change outside your jurisdiction is undone and "
        "you are asked to try again."))
 
+(def finding-fields
+  "Required string fields and their descriptions, shared by validation and prompts."
+  [[:problem "what is wrong"]
+   [:evidence "file and line, a failing input, test output, or specification passage"]
+   [:justification "why it matters"]
+   [:required-outcome "what must be true after the fix"]])
+
+(defn findings-format-text
+  "Calculate the output instructions from the findings definition."
+  []
+  (str "## Required output format\n\n"
+       "Finish your reply with a single fenced block (language `edn`) holding a map. "
+       "Use {:findings []} when you found nothing. Otherwise, :findings must be a vector "
+       "of maps with all the following fields; every field value must be a string:\n\n"
+       "```edn\n{:findings [{"
+       (str/join "\n             "
+                 (map (fn [[field description]] (str field " " (pr-str description)))
+                      finding-fields))
+       "}]}\n```"))
+
 (defn compose-prompt
   "Calculate the prompt text for one step attempt."
-  [{:keys [prompt-text spec context work-dir writes]}]
+  [{:keys [prompt-text spec context work-dir writes expects]}]
   (str/join "\n\n"
             (remove nil? [prompt-text
                           (str "## Specification (" (:path spec) ")\n\n"
                                (:contents spec))
                           (jurisdiction-text work-dir writes)
-                          (render-context context)])))
+                          (render-context context)
+                          (when (= :findings expects) (findings-format-text))])))
 
 (defn step-command
   "Calculate {:command {:argv :stdin}} for a step, or {:problem ...} when the
@@ -274,7 +295,8 @@
       {:command (plugins/step-command!
                  config harness (:agent step) agent
                  (compose-prompt {:prompt-text text :spec spec :context context
-                                  :work-dir work-dir :writes (:writes agent)})
+                                  :work-dir work-dir :writes (:writes agent)
+                                  :expects (:expects agent)})
                  run-id)}
       (catch clojure.lang.ExceptionInfo e
         {:problem {:problem :command :step i :message (str (:agent step) " on harness "
@@ -553,11 +575,9 @@
 
 (s/def ::problem string?)
 (s/def ::evidence string?)
-(s/def ::justification string?)
-(s/def ::required-outcome string?)
 (s/def ::path string?)
-(s/def ::finding (s/keys :req-un [::problem ::evidence ::justification
-                                  ::required-outcome]))
+(s/def ::finding
+  (s/and map? #(every? (fn [[field _]] (string? (get % field))) finding-fields)))
 (s/def ::findings (s/coll-of ::finding :kind vector?))
 (s/def ::outside (s/keys :req-un [::path ::problem ::evidence]))
 (s/def ::needs-outside-jurisdiction (s/coll-of ::outside :kind vector?))
@@ -582,7 +602,8 @@
       malformed (bad malformed)
       (and (= :findings (:expects agent))
            (not (s/valid? ::findings (:findings output))))
-      (bad "expected {:findings [{:problem :evidence :justification :required-outcome}]}")
+      (bad (str "expected {:findings [{"
+                (str/join " " (map (comp str first) finding-fields)) "}]}"))
       (and (contains? output :needs-outside-jurisdiction)
            (not (s/valid? ::needs-outside-jurisdiction
                           (:needs-outside-jurisdiction output))))

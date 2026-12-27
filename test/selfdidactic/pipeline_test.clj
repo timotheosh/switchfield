@@ -40,6 +40,37 @@
       (is (str/includes? text "\"src/\""))
       (is (str/includes? text ":needs-outside-jurisdiction")))))
 
+(deftest findings-instructions-follow-the-agent-expectation
+  (let [command (fn [expects]
+                  (sut/step-command
+                    (assoc-in ctx [:timetable :agents :tw :expects] expects)
+                    0 {:agent :tw} {}))
+        prompt (get-in (command :findings) [:command :stdin])
+        parsed (sut/parse-agent-output prompt)
+        finding (first (get-in parsed [:output :findings]))]
+    (is (str/includes? prompt "PROMPT"))
+    (is (str/includes? prompt "## Required output format"))
+    (is (str/includes? prompt "{:findings []}"))
+    (is (not (str/includes? (get-in (command nil) [:command :stdin])
+                           "## Required output format")))
+    (is (seq finding))
+    (is (empty? (sut/output-violations {:expects :findings} parsed)))
+    (is (empty? (sut/output-violations {:expects :findings}
+                                     {:output {:findings []}})))
+    (is (empty? (sut/output-violations
+                  {:expects :findings}
+                  {:output {:findings [(assoc finding :extra "allowed")]}})))
+    (doseq [field [:problem :evidence :justification :required-outcome]]
+      (is (seq (sut/output-violations
+                 {:expects :findings}
+                 {:output {:findings [(dissoc finding field)]}})))
+      (is (seq (sut/output-violations
+                 {:expects :findings}
+                 {:output {:findings [(assoc finding field 42)]}}))))
+    (doseq [findings [(list finding) [nil] ["invalid"]]]
+      (is (seq (sut/output-violations {:expects :findings}
+                                     {:output {:findings findings}}))))))
+
 (deftest outcomes-test
   (testing "only a clean process and no violations continue the run"
     (is (sut/step-continues? {:process :ok :violations []}))
