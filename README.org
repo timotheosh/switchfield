@@ -4,20 +4,25 @@
 :CUSTOM_ID: switchfield
 :END:
 
-Switchfield is a server-first application for running repeatable AI coding
-workflows in a Git repository. Give it a specification and a pipeline of coding
-agents, reviewers, and shell commands; it runs the steps, feeds review findings
-back into earlier steps, and saves progress so an interrupted run can resume.
+Switchfield runs AI coding workflows in a Git repository with deterministic
+orchestration. You define the steps, review loops, and retry limits; Switchfield
+executes those rules around your chosen coding agents and shell commands. Agents
+make judgments about the code. Switchfield controls how the workflow proceeds.
 
-Run the local server and use its browser UI, or run pipelines directly from the
-command line. An optional desktop window hosts the same web UI. The UI is
-functional, but currently only tested on Linux.
+Give it a specification and a pipeline—for example, write tests, implement the
+change, run the test suite, and review the result. Review findings route back to
+configured repair steps, and saved execution state lets interrupted runs resume.
+Choose agents, models, prompts, and write permissions for each role, and combine
+different coding tools in the same pipeline.
 
-Use it when you want a development process you can inspect, edit, and run again:
-for example, one agent writes tests, another implements the change, and reviewers
-send problems back for repair. You choose the agents, models, prompts, write
-permissions, and retry limits. Switchfield coordinates the work and keeps its
-execution state between runs.
+By default, each run uses a separate Git worktree and branch, and Switchfield
+commits completed stages there for you to inspect and merge. It checks what each
+step wrote and rolls back changes outside the allowed paths. This is not a
+sandbox: agents run with the same access as your user account.
+
+Run pipelines from the command line or use the local server's browser UI. An
+optional desktop window hosts the same UI, which is currently tested only on
+Linux.
 
 #+CAPTION: Live run view: pipeline steps and repair arrows on the left, agent output on the right. This run stopped because a file outside the agent's allowed write paths changed; Resume and Restart are available.
 #+ATTR_HTML: :alt Switchfield live run view showing pipeline steps, agent output, and a write-permission violation
@@ -62,16 +67,11 @@ Supported agent harnesses:
 - [[file:doc/plugins/hermes.org][Hermes]]
 - [[file:doc/plugins/kiro.org][Kiro]]
 
-By default, runs use a separate Git worktree and branch created from =HEAD=.
-Switchfield commits completed stages there, keeps logs and execution history,
-and leaves the result for you to inspect and merge. It does not merge the work
-into your branch automatically. Review findings can trigger bounded repair
-loops; stopping a run preserves progress for resuming.
-
-Write permissions are checked after each step, with rollback and retry for
-violations. *This is not a sandbox*: agents run with your user's access. Avoid
-editing the main checkout during a run, because its changes are monitored and
-may be rolled back. See [[file:doc/manual.org#run-worktrees][worktrees and execution boundaries]] before running agents.
+Run branches start from =HEAD=, and Switchfield keeps logs and execution history
+for each run. A step that writes outside its allowed paths is rolled back and
+retried. Avoid editing the main checkout during a run, because its changes are
+monitored and may be rolled back. See [[file:doc/manual.org#run-worktrees][worktrees and execution boundaries]] before
+running agents.
 
 ** Installation
 :PROPERTIES:
