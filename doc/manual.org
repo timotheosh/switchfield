@@ -299,7 +299,10 @@ apply after earlier repairs. Existing group-level resume, replay and restart
 behavior is unchanged; feedback is restored with the execution checkpoint.
 
 *** Verdicts and redirects
-Set =:expects :findings= on every reviewing agent. An agent's answer is read
+Set =:expects :findings= on every reviewing agent. Switchfield automatically
+appends the required EDN output format to its prompt, using the same field
+definition as the validator. Prompt files only need the review instructions;
+they do not need to repeat the findings schema. An agent's answer is read
 from the events its harness prints (see [[#live-view][Live view]]), and output
 lines the plugin does not understand are not part of the answer. When no answer
 at all can be read, a step with =:redirect= or an agent with =:expects= fails
