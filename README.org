@@ -299,13 +299,14 @@ from GitHub Actions.
 
 ** Roadmap
 
-*** TODO Evaluate MVStore for the default local backend
+*** TODO Mature the JVM-only MVStore backend
 
-Datalevin remains the default; MVStore is selectable for JVM-only local storage.
-Measure large-history performance and provide a migration path for existing
-Datalevin state before changing the default. Verify headless operation on
-FreeBSD and OmniOS as well as the current release platforms. JavaFX desktop
-portability is a separate concern.
+Retain Datalevin's Datalog and transaction preparation, with native Datalevin
+storage and JVM-only MVStore as selectable local backends. Improve MVStore's
+large-history performance and add migration between the local backends. Verify
+headless operation on FreeBSD and OmniOS as well as the current release platforms
+before reconsidering the default. JavaFX desktop portability is a separate
+concern.
 
 ** License
 :PROPERTIES:
