@@ -1,6 +1,7 @@
 (ns selfdidactic.harness
   "Run a harness command as a subprocess and classify the outcome."
-  (:require [clojure.java.io :as io])
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str])
   (:import [java.io File]
            [java.lang ProcessBuilder$Redirect]
            [java.util.concurrent TimeUnit]))
@@ -30,21 +31,48 @@
     (str home (subs command 1))
     command))
 
+(defn- windows? []
+  (str/starts-with? (System/getProperty "os.name") "Windows"))
+
+(defn- path-command? [windows command]
+  (or (str/includes? command "/")
+      (and windows (or (str/includes? command "\\")
+                       (boolean (re-find #"^[A-Za-z]:" command))))))
+
+(defn- path-directories []
+  (.split (str (System/getenv "PATH")) File/pathSeparator))
+
+(defn- command-names [windows command]
+  (if (and windows (not (str/includes? (last (str/split command #"[\\/]" -1)) ".")))
+    [(str command ".exe") command]
+    [command]))
+
+(defn- command-file
+  "Find an executable by explicit path or PATH, including native Windows
+  executables whose .exe suffix was omitted."
+  [root command]
+  (let [command (expand-home command (System/getProperty "user.home"))
+        windows (windows?)]
+    (when (seq command)
+      (let [names (command-names windows command)
+            candidates (if (path-command? windows command)
+                         (for [n names :let [f (io/file n)]]
+                           (if (.isAbsolute f) f (io/file root n)))
+                         (for [dir (path-directories) n names]
+                           (io/file dir n)))]
+        (some (fn [^File f] (when (and (.isFile f) (.canExecute f)) f)) candidates)))))
+
 (defn command-found?
   "Can this command be started: an executable file when it names a path
   (relative to root), else an executable of that name on the PATH."
   [root command]
-  (let [command (expand-home command (System/getProperty "user.home"))
-        runs?   (fn [^File f] (and (.isFile f) (.canExecute f)))]
-    (cond
-      (empty? command) false
-      (.contains ^String command "/") (runs? (let [f (File. ^String command)]
-                                               (if (.isAbsolute f) f (File. (str root) ^String command))))
-      :else (boolean (some #(runs? (File. ^String % ^String command))
-                           (.split (str (System/getenv "PATH")) File/pathSeparator))))))
+  (boolean (command-file root command)))
 
 (defn- builder ^ProcessBuilder [argv dir env in out err merge-err?]
-  (let [pb (ProcessBuilder. ^java.util.List (vec argv))]
+  (let [argv (if-let [^File f (when (windows?) (command-file dir (first argv)))]
+               (assoc (vec argv) 0 (.getAbsolutePath f))
+               (vec argv))
+        pb (ProcessBuilder. ^java.util.List argv)]
     (.directory pb (File. ^String dir))
     ;; ProcessBuilder changes the child's directory but leaves the inherited
     ;; PWD pointing at the JVM's. Node-based tools (opencode) trust PWD, so an
