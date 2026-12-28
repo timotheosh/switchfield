@@ -140,3 +140,38 @@
     (is (not (sut/command-found? "." (str dir))) "a directory")
     (is (not (sut/command-found? "." "no-such-program-here")))
     (is (not (sut/command-found? "." "")))))
+
+(deftest windows-command-discovery
+  (let [dir (temp-dir)
+        exe (io/file dir "opencode.exe")
+        root (temp-dir)]
+    (spit exe "test executable")
+    (.setExecutable exe true)
+    (with-redefs-fn {#'sut/windows? (constantly true)
+                     #'sut/path-directories (constantly [dir])}
+      (fn []
+        (is (sut/command-found? root "opencode") "Windows PATH resolves .exe")
+        (is (sut/command-found? root "opencode.exe"))
+        (is (sut/command-found? root (str exe)) "explicit path")
+        (is (sut/command-found? root (str (io/file dir "opencode"))) "path without .exe")
+        (is (sut/command-found? dir "./opencode") "project-relative path")
+        (is (not (sut/command-found? root "missing")))
+        (is (not (sut/command-found? root "")))))
+    (is (#'sut/path-command? true "C:\\Users\\Tim\\opencode.exe"))
+    (is (#'sut/path-command? true ".\\opencode.exe"))
+    (is (not (#'sut/path-command? false "a\\b")) "backslash is not a Unix separator")))
+
+(deftest windows-launch-uses-resolved-executable
+  (let [dir (temp-dir)
+        bin (io/file dir "directory with spaces")
+        exe (io/file bin "opencode.exe")]
+    (.mkdirs bin)
+    (spit exe "#!/bin/sh\nprintf '%s' \"$1\"\n")
+    (.setExecutable exe true)
+    (with-redefs-fn {#'sut/windows? (constantly true)
+                     #'sut/path-directories (constantly [(str bin)])}
+      (fn []
+        (doseq [command ["opencode" (str (io/file bin "opencode"))]]
+          (let [result (sut/start [command "argument with spaces"] dir)]
+            (is (= :ok (:process result)))
+            (is (= "argument with spaces" (:out result)))))))))
