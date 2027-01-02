@@ -1,3 +1,3 @@
 (ns selfdidactic.version)
 
-(def program-version "0.1.0-beta.3")
+(def program-version "0.2.0-beta.1")

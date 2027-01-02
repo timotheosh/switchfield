@@ -139,3 +139,7 @@ Ordering constraint: task 1.2 must be resolved, and any fallback recorded in `de
 - [x] 13. Manual verification
   - [x] 13.1 Rebuild `target/switchfield-jvm.jar` and run the Linux UI stop, start and resume flow against it, then check what the UI itself reports
     - _Requirements: R1.5_
+
+- [ ] 14. Release 0.2.0-beta.1
+  - [-] 14.1 Prepare the release commit on branch `release-0.2.0-beta.1`: bump `program-version` to `0.2.0-beta.1` (and any other place that hard-codes the version), move the CHANGELOG `Unreleased` section under a `0.2.0-beta.1` heading with the date, and check the release notes text for the GitHub release. Do not commit
+    - _Requirements: R8.3_
