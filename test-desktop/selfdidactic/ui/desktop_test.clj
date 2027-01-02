@@ -92,8 +92,6 @@
           (let [result (harness/start
                         [java (str "-Duser.home=" root "/home")
                          (str "-Djava.util.prefs.userRoot=" root "/preferences")
-                         "--add-opens=java.base/java.nio=ALL-UNNAMED"
-                         "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
                          "-cp" (System/getProperty "java.class.path")
                          "clojure.main" "-m" probe root phase]
                         cwd {:timeout-ms 90000})]
@@ -127,8 +125,6 @@
             (let [result (harness/start
                           (cond-> [java (str "-Duser.home=" root "/home")
                                    (str "-Djava.util.prefs.userRoot=" root "/preferences")
-                                   "--add-opens=java.base/java.nio=ALL-UNNAMED"
-                                   "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
                                    "-cp" (str classpath java.io.File/pathSeparator output)
                                    "selfdidactic.DesktopLauncherProbe"]
                             (= mode "cancel") (conj "cancel"))

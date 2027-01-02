@@ -68,6 +68,16 @@
   [root command]
   (boolean (command-file root command)))
 
+(defonce ^:private withheld-env (atom #{}))
+
+(defn withhold-env!
+  "Name the variable (the configured `password_env`) that harness-started
+  commands must not inherit; nil clears it. This only prevents accidental
+  inheritance, it is not isolation. Trusted Switchfield children are started
+  elsewhere (ui.runs) and keep the variable."
+  [var-name]
+  (reset! withheld-env (if (seq var-name) #{var-name} #{})))
+
 (defn- builder ^ProcessBuilder [argv dir env in out err merge-err?]
   (let [argv (if-let [^File f (when (windows?) (command-file dir (first argv)))]
                (assoc (vec argv) 0 (.getAbsolutePath f))
@@ -79,6 +89,7 @@
     ;; agent started in a worktree would work in the main checkout.
     (.put (.environment pb) "PWD" (.getAbsolutePath (File. ^String dir)))
     (doseq [[k v] env] (.put (.environment pb) k v))
+    (doseq [k @withheld-env] (.remove (.environment pb) k))
     (.redirectInput pb (if in (ProcessBuilder$Redirect/from in) ProcessBuilder$Redirect/INHERIT))
     (.redirectOutput pb (ProcessBuilder$Redirect/to out))
     (if merge-err?

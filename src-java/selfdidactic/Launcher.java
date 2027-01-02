@@ -64,8 +64,22 @@ public final class Launcher {
         return error;
     }
 
+    /** The portable JAR has no desktop launcher class, so no arguments mean --headless there. */
+    static boolean desktopAvailable() {
+        try {
+            Class.forName("selfdidactic.DesktopStartup", false, Launcher.class.getClassLoader());
+            return true;
+        } catch (ClassNotFoundException | LinkageError absent) {
+            return false;
+        }
+    }
+    static String[] effectiveArgs(String[] args, boolean desktopAvailable) {
+        return args.length == 0 && !desktopAvailable ? new String[] {"--headless"} : args;
+    }
     public static void main(String[] args) {
         mark("launcher");
+        boolean desktop = args.length == 0 && desktopAvailable();
+        args = effectiveArgs(args, desktop);
         int code;
         try {
             if (!gitAvailable()) {
@@ -73,7 +87,7 @@ public final class Launcher {
                 return;
             }
             mark("git-ready");
-            if (args.length == 0) {
+            if (desktop) {
                 // Resolve only for desktop mode, so --headless and CLI commands do not load JavaFX.
                 code = ((Number) Class.forName("selfdidactic.DesktopStartup")
                         .getMethod("run").invoke(null)).intValue();
@@ -82,7 +96,7 @@ public final class Launcher {
             }
         } catch (Throwable error) {
             Throwable cause = cause(error);
-            if (args.length == 0) {
+            if (desktop) {
                 System.err.println("Error: Unable to open the desktop UI: " + (cause.getMessage() == null ? cause : cause.getMessage())
                         + ". Use --headless to start the headless web server.");
             } else {

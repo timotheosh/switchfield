@@ -1,0 +1,10 @@
+{:paths ["."]
+ ;; Same pins as the parent project (task 1.2 targets 0.8.1804, not the 0.8.2029 used by ../probe).
+ :deps {org.clojure/clojure {:mvn/version "1.12.6"}
+        org.clojure/tools.logging {:mvn/version "1.2.4"}
+        org.replikativ/datahike {:mvn/version "0.8.1804" :exclusions [org.lz4/lz4-java]}
+        org.replikativ/konserve {:mvn/version "0.9.378" :exclusions [org.lz4/lz4-java]}
+        org.replikativ/konserve-jdbc {:mvn/version "0.2.101" :exclusions [org.lz4/lz4-java]}
+        at.yawk.lz4/lz4-java {:mvn/version "1.15.0"}
+        com.h2database/h2 {:mvn/version "2.3.232"}
+        org.postgresql/postgresql {:mvn/version "42.7.15"}}}

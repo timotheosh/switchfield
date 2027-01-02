@@ -1,0 +1,489 @@
+{
+ "status": "STOPPED: TIMEOUT after 3000s while running: java -Xmx1g -XX:MaxDirectMemorySize=256m -XX:+ExitOnOutOfMemoryError ... child.clj populate mvstore /tmp/sf-bench-mvstore-10000-2rozp23s 10000",
+ "xmx": "1g",
+ "results": [
+  {
+   "backend": "datalevin",
+   "n": 100,
+   "populate": {
+    "open-interval-ms": {
+     "count": 100,
+     "p50": 10.733974,
+     "p95": 19.908717,
+     "max": 143.797623,
+     "first-decile-mean": 37.113608899999996,
+     "last-decile-mean": 10.3523786
+    },
+    "n": 100,
+    "mode": "populate",
+    "read-pending-findings-ms": {
+     "count": 10,
+     "p50": 5.989958,
+     "p95": 13.521277,
+     "max": 13.521277,
+     "first-decile-mean": 8.14886,
+     "last-decile-mean": 4.330963
+    },
+    "record-stage-ms": {
+     "count": 10,
+     "p50": 11.293578,
+     "p95": 19.13414,
+     "max": 19.13414,
+     "first-decile-mean": 19.13414,
+     "last-decile-mean": 8.462304
+    },
+    "heap-peak-mb": 567.5,
+    "storage-bytes": 491654,
+    "read-full-run-ms": {
+     "count": 3,
+     "p50": 39.020076,
+     "p95": 95.651634,
+     "max": 95.651634,
+     "first-decile-mean": 95.651634,
+     "last-decile-mean": 39.020076
+    },
+    "heap-used-after-gc-mb": 106.66793823242188,
+    "intervals-read": 100,
+    "begin-run-ms": 196.329314,
+    "backend": "datalevin",
+    "complete-interval-ms": {
+     "count": 100,
+     "p50": 11.1268,
+     "p95": 38.123735,
+     "max": 98.607628,
+     "first-decile-mean": 21.8872849,
+     "last-decile-mean": 11.7895565
+    },
+    "wall-s": 41.17
+   },
+   "restart": {
+    "restart-first-read-ms": 239.984771,
+    "jvm-start-to-result-ms": 35941,
+    "n": 100,
+    "mode": "restart",
+    "second-read-ms": 70.563817,
+    "heap-peak-mb": 600.5,
+    "pending-findings-ms": 10.352853,
+    "storage-bytes": 491654,
+    "heap-used-after-gc-mb": 105.21935272216797,
+    "intervals-read": 100,
+    "backend": "datalevin",
+    "wall-s": 36.29
+   }
+  },
+  {
+   "backend": "mvstore",
+   "n": 100,
+   "populate": {
+    "open-interval-ms": {
+     "count": 100,
+     "p50": 5.853658,
+     "p95": 18.605974,
+     "max": 70.153929,
+     "first-decile-mean": 9.680034799999998,
+     "last-decile-mean": 9.3320989
+    },
+    "n": 100,
+    "mode": "populate",
+    "read-pending-findings-ms": {
+     "count": 10,
+     "p50": 3.066139,
+     "p95": 12.875058,
+     "max": 12.875058,
+     "first-decile-mean": 4.798318,
+     "last-decile-mean": 12.875058
+    },
+    "record-stage-ms": {
+     "count": 10,
+     "p50": 6.464816,
+     "p95": 9.61671,
+     "max": 9.61671,
+     "first-decile-mean": 9.61671,
+     "last-decile-mean": 9.141894
+    },
+    "heap-peak-mb": 595.5724792480469,
+    "storage-bytes": 10002432,
+    "read-full-run-ms": {
+     "count": 3,
+     "p50": 48.195257,
+     "p95": 120.610852,
+     "max": 120.610852,
+     "first-decile-mean": 120.610852,
+     "last-decile-mean": 35.206136
+    },
+    "heap-used-after-gc-mb": 106.0110092163086,
+    "intervals-read": 100,
+    "begin-run-ms": 97.855744,
+    "backend": "mvstore",
+    "complete-interval-ms": {
+     "count": 100,
+     "p50": 6.446251,
+     "p95": 15.627231,
+     "max": 101.924637,
+     "first-decile-mean": 9.453140900000001,
+     "last-decile-mean": 27.730780900000003
+    },
+    "wall-s": 36.72
+   },
+   "restart": {
+    "restart-first-read-ms": 248.869966,
+    "jvm-start-to-result-ms": 35432,
+    "n": 100,
+    "mode": "restart",
+    "second-read-ms": 97.68693,
+    "heap-peak-mb": 698.6154937744141,
+    "pending-findings-ms": 30.411066,
+    "storage-bytes": 10002432,
+    "heap-used-after-gc-mb": 105.52603912353516,
+    "intervals-read": 100,
+    "backend": "mvstore",
+    "wall-s": 35.76
+   }
+  },
+  {
+   "backend": "datahike-h2",
+   "n": 100,
+   "populate": {
+    "open-interval-ms": {
+     "count": 100,
+     "p50": 82.334128,
+     "p95": 169.039396,
+     "max": 180.287312,
+     "first-decile-mean": 80.6016607,
+     "last-decile-mean": 138.07881170000002
+    },
+    "n": 100,
+    "mode": "populate",
+    "read-pending-findings-ms": {
+     "count": 10,
+     "p50": 56.618507,
+     "p95": 145.566064,
+     "max": 145.566064,
+     "first-decile-mean": 36.838831,
+     "last-decile-mean": 131.921785
+    },
+    "record-stage-ms": {
+     "count": 10,
+     "p50": 107.362415,
+     "p95": 246.211177,
+     "max": 246.211177,
+     "first-decile-mean": 56.539802,
+     "last-decile-mean": 89.764288
+    },
+    "heap-peak-mb": 581.5,
+    "storage-bytes": 25878870,
+    "read-full-run-ms": {
+     "count": 3,
+     "p50": 167.000345,
+     "p95": 183.013837,
+     "max": 183.013837,
+     "first-decile-mean": 183.013837,
+     "last-decile-mean": 47.196977
+    },
+    "heap-used-after-gc-mb": 111.67598724365234,
+    "intervals-read": 100,
+    "begin-run-ms": 1810.073051,
+    "backend": "datahike-h2",
+    "complete-interval-ms": {
+     "count": 100,
+     "p50": 82.039968,
+     "p95": 209.821839,
+     "max": 259.371134,
+     "first-decile-mean": 80.10898399999999,
+     "last-decile-mean": 149.7145798
+    },
+    "wall-s": 59.72
+   },
+   "restart": {
+    "restart-first-read-ms": 1350.414344,
+    "jvm-start-to-result-ms": 39256,
+    "n": 100,
+    "mode": "restart",
+    "second-read-ms": 44.77192,
+    "heap-peak-mb": 584.5,
+    "pending-findings-ms": 169.094696,
+    "storage-bytes": 40051030,
+    "heap-used-after-gc-mb": 108.58918762207031,
+    "intervals-read": 100,
+    "backend": "datahike-h2",
+    "wall-s": 39.56
+   }
+  },
+  {
+   "backend": "datalevin",
+   "n": 1000,
+   "populate": {
+    "open-interval-ms": {
+     "count": 1000,
+     "p50": 7.299222,
+     "p95": 15.151845,
+     "max": 120.904779,
+     "first-decile-mean": 13.066196980000012,
+     "last-decile-mean": 7.2723969399999975
+    },
+    "n": 1000,
+    "mode": "populate",
+    "read-pending-findings-ms": {
+     "count": 100,
+     "p50": 3.800717,
+     "p95": 7.389541,
+     "max": 22.443059,
+     "first-decile-mean": 7.112584099999999,
+     "last-decile-mean": 3.5573403
+    },
+    "record-stage-ms": {
+     "count": 100,
+     "p50": 7.250219,
+     "p95": 12.895778,
+     "max": 18.734542,
+     "first-decile-mean": 10.887706999999999,
+     "last-decile-mean": 6.436876600000001
+    },
+    "heap-peak-mb": 677.3515930175781,
+    "storage-bytes": 3219590,
+    "read-full-run-ms": {
+     "count": 3,
+     "p50": 96.699047,
+     "p95": 179.518424,
+     "max": 179.518424,
+     "first-decile-mean": 179.518424,
+     "last-decile-mean": 51.974546
+    },
+    "heap-used-after-gc-mb": 107.49168395996094,
+    "intervals-read": 1000,
+    "begin-run-ms": 326.099323,
+    "backend": "datalevin",
+    "complete-interval-ms": {
+     "count": 1000,
+     "p50": 7.34116,
+     "p95": 15.675164,
+     "max": 165.136099,
+     "first-decile-mean": 14.28298036,
+     "last-decile-mean": 7.245316989999999
+    },
+    "wall-s": 58.41
+   },
+   "restart": {
+    "restart-first-read-ms": 515.528707,
+    "jvm-start-to-result-ms": 35006,
+    "n": 1000,
+    "mode": "restart",
+    "second-read-ms": 159.048115,
+    "heap-peak-mb": 617.9825439453125,
+    "pending-findings-ms": 11.765373,
+    "storage-bytes": 3219590,
+    "heap-used-after-gc-mb": 105.19678497314453,
+    "intervals-read": 1000,
+    "backend": "datalevin",
+    "wall-s": 35.36
+   }
+  },
+  {
+   "backend": "mvstore",
+   "n": 1000,
+   "populate": {
+    "open-interval-ms": {
+     "count": 1000,
+     "p50": 12.166381,
+     "p95": 42.0938,
+     "max": 143.642456,
+     "first-decile-mean": 8.875196319999997,
+     "last-decile-mean": 23.642152859999992
+    },
+    "n": 1000,
+    "mode": "populate",
+    "read-pending-findings-ms": {
+     "count": 100,
+     "p50": 8.111781,
+     "p95": 22.043223,
+     "max": 44.423408,
+     "first-decile-mean": 3.8164381,
+     "last-decile-mean": 14.842756100000003
+    },
+    "record-stage-ms": {
+     "count": 100,
+     "p50": 12.698507,
+     "p95": 45.953195,
+     "max": 89.852701,
+     "first-decile-mean": 7.6409341,
+     "last-decile-mean": 23.2851785
+    },
+    "heap-peak-mb": 649.0,
+    "storage-bytes": 887472128,
+    "read-full-run-ms": {
+     "count": 3,
+     "p50": 1459.572041,
+     "p95": 1596.604139,
+     "max": 1596.604139,
+     "first-decile-mean": 1596.604139,
+     "last-decile-mean": 1457.497983
+    },
+    "heap-used-after-gc-mb": 108.92474365234375,
+    "intervals-read": 1000,
+    "begin-run-ms": 200.055829,
+    "backend": "mvstore",
+    "complete-interval-ms": {
+     "count": 1000,
+     "p50": 15.89172,
+     "p95": 51.860946,
+     "max": 147.640075,
+     "first-decile-mean": 8.277397360000002,
+     "last-decile-mean": 30.69479488
+    },
+    "wall-s": 82.83
+   },
+   "restart": {
+    "restart-first-read-ms": 2001.18835,
+    "jvm-start-to-result-ms": 38271,
+    "n": 1000,
+    "mode": "restart",
+    "second-read-ms": 1726.005291,
+    "heap-peak-mb": 722.0,
+    "pending-findings-ms": 72.981045,
+    "storage-bytes": 887472128,
+    "heap-used-after-gc-mb": 105.3082046508789,
+    "intervals-read": 1000,
+    "backend": "mvstore",
+    "wall-s": 38.55
+   }
+  },
+  {
+   "backend": "datahike-h2",
+   "n": 1000,
+   "populate": {
+    "open-interval-ms": {
+     "count": 1000,
+     "p50": 97.053686,
+     "p95": 191.42188,
+     "max": 318.186768,
+     "first-decile-mean": 74.39952751999998,
+     "last-decile-mean": 108.44160889000003
+    },
+    "n": 1000,
+    "mode": "populate",
+    "read-pending-findings-ms": {
+     "count": 100,
+     "p50": 62.089458,
+     "p95": 164.60019,
+     "max": 208.304219,
+     "first-decile-mean": 43.96187749999999,
+     "last-decile-mean": 72.3404483
+    },
+    "record-stage-ms": {
+     "count": 100,
+     "p50": 87.425295,
+     "p95": 150.859974,
+     "max": 198.775346,
+     "first-decile-mean": 67.03057709999999,
+     "last-decile-mean": 88.94840020000001
+    },
+    "heap-peak-mb": 566.081428527832,
+    "storage-bytes": 715198806,
+    "read-full-run-ms": {
+     "count": 3,
+     "p50": 162.053849,
+     "p95": 176.296052,
+     "max": 176.296052,
+     "first-decile-mean": 176.296052,
+     "last-decile-mean": 162.053849
+    },
+    "heap-used-after-gc-mb": 118.03174591064453,
+    "intervals-read": 1000,
+    "begin-run-ms": 1530.151568,
+    "backend": "datahike-h2",
+    "complete-interval-ms": {
+     "count": 1000,
+     "p50": 103.834385,
+     "p95": 193.649847,
+     "max": 272.985629,
+     "first-decile-mean": 68.39086239999997,
+     "last-decile-mean": 113.04141091999998
+    },
+    "wall-s": 277.35
+   },
+   "restart": {
+    "restart-first-read-ms": 1468.125878,
+    "jvm-start-to-result-ms": 36484,
+    "n": 1000,
+    "mode": "restart",
+    "second-read-ms": 172.420717,
+    "heap-peak-mb": 588.3072891235352,
+    "pending-findings-ms": 169.032298,
+    "storage-bytes": 749551958,
+    "heap-used-after-gc-mb": 109.58903503417969,
+    "intervals-read": 1000,
+    "backend": "datahike-h2",
+    "wall-s": 36.86
+   }
+  },
+  {
+   "backend": "datalevin",
+   "n": 10000,
+   "populate": {
+    "open-interval-ms": {
+     "count": 10000,
+     "p50": 6.424175,
+     "p95": 13.628712,
+     "max": 335.090018,
+     "first-decile-mean": 9.205440985999992,
+     "last-decile-mean": 7.320028121999997
+    },
+    "n": 10000,
+    "mode": "populate",
+    "read-pending-findings-ms": {
+     "count": 100,
+     "p50": 3.457489,
+     "p95": 7.089497,
+     "max": 17.3474,
+     "first-decile-mean": 3.974744,
+     "last-decile-mean": 3.5155611000000007
+    },
+    "record-stage-ms": {
+     "count": 1000,
+     "p50": 6.536459,
+     "p95": 13.243932,
+     "max": 268.141071,
+     "first-decile-mean": 10.023432280000002,
+     "last-decile-mean": 7.406122939999998
+    },
+    "heap-peak-mb": 592.6935806274414,
+    "storage-bytes": 28258438,
+    "read-full-run-ms": {
+     "count": 3,
+     "p50": 316.916514,
+     "p95": 554.560669,
+     "max": 554.560669,
+     "first-decile-mean": 554.560669,
+     "last-decile-mean": 312.019889
+    },
+    "heap-used-after-gc-mb": 121.26034545898438,
+    "intervals-read": 10000,
+    "begin-run-ms": 214.900278,
+    "backend": "datalevin",
+    "complete-interval-ms": {
+     "count": 10000,
+     "p50": 6.648871,
+     "p95": 13.939717,
+     "max": 444.629307,
+     "first-decile-mean": 9.88625380400001,
+     "last-decile-mean": 7.244859926999996
+    },
+    "wall-s": 222.42
+   },
+   "restart": {
+    "restart-first-read-ms": 1020.510742,
+    "jvm-start-to-result-ms": 34722,
+    "n": 10000,
+    "mode": "restart",
+    "second-read-ms": 401.94331,
+    "heap-peak-mb": 563.5,
+    "pending-findings-ms": 37.686891,
+    "storage-bytes": 28258438,
+    "heap-used-after-gc-mb": 105.06355285644531,
+    "intervals-read": 10000,
+    "backend": "datalevin",
+    "wall-s": 35.04
+   }
+  }
+ ]
+}

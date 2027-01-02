@@ -53,8 +53,7 @@
                                                          :pipeline :dev :restart? true :worktree? false})]
     (is (pos? pid))
     (is (= ["sh" "-c" "trap '' INT HUP; exec \"$@\"" "sh" (str stub) "-cp"] (take 6 argv)))
-    (is (= ["--add-opens=java.base/java.nio=ALL-UNNAMED" "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
-            "clojure.main" "-m" "selfdidactic.switchfield" "--config" (str (io/file cwd "c.edn"))
+    (is (= ["clojure.main" "-m" "selfdidactic.switchfield" "--config" (str (io/file cwd "c.edn"))
             "--pipeline" "dev" "--restart" "--no-worktree" "--no-progress"]
            (drop 7 argv)))
     (is (instance? Process process))

@@ -2,6 +2,7 @@
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.java.shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [selfdidactic.git :as git]
@@ -13,9 +14,12 @@
             [selfdidactic.timetable :as tt])
   (:import [java.net InetAddress]))
 
-(def ^:dynamic *backend* "datalevin")
+(def ^:dynamic *backend* "datahike-h2")
 
-(defn- saved-store [dir] (state/local-store *backend* dir))
+(def ^:dynamic *postgresql* nil)
+
+(defn- saved-store [dir]
+  (state/configured-store {:storage {:backend *backend*} :postgresql *postgresql*} dir))
 
 (defn- setup!
   "A repo with a branch dir holding one prompt and no lock."
@@ -29,7 +33,7 @@
 (defn- run-it!
   [{:keys [root dir]} agents steps & [extra]]
   (sut/run-pipeline!
-   (assoc-in (merge {:config {:plugin "fake"}
+   (assoc-in (assoc-in (merge {:config {:plugin "fake"}
            :timetable {:harnesses {:fake {:command "sh"}
                                   :ghost {:command "/definitely/not/here"}}
                        :agents agents
@@ -38,7 +42,8 @@
            :pipeline-name :dev
            :spec {:path "s.md" :contents "SPEC"}
            :root root :branch "main" :dir dir}
-          extra) [:config :storage :backend] *backend*)))
+          extra) [:config :storage :backend] *backend*)
+             [:config :postgresql] *postgresql*)))
 
 (defn- entries [result]
   (mapv edn/read-string (str/split-lines (slurp (:record result)))))
@@ -189,6 +194,91 @@
         (is (.exists (io/file (:dir env) "lock")))
         (testing "--force-unlock clears it and the run proceeds"
           (is (= :success (:status (run-it! env agents [step-impl] {:force-unlock? true})))))))))
+
+(defn- wait-for [pred] (loop [n 200] (cond (pred) true (zero? n) false :else (do (Thread/sleep 100) (recur (dec n))))))
+
+(deftest force-unlock-clears-only-a-stale-lock
+  (let [host   (.getHostName (InetAddress/getLocalHost))
+        me     (.pid (java.lang.ProcessHandle/current))
+        agents {:impl (script-agent "cat >/dev/null; true")}
+        lock-of (fn [env] (io/file (:dir env) "lock"))]
+    (testing "a lock held on another host is refused and left as it was"
+      (let [env (setup!) text (pr-str {:pid 99999999 :host "some-other-host"})]
+        (spit (lock-of env) text)
+        (is (= [:run-in-progress] (map :problem (:problems (run-it! env agents [step-impl] {:force-unlock? true})))))
+        (is (= text (slurp (lock-of env))))))
+    (testing "an unreadable lock file is refused and left as it was"
+      (let [env (setup!)]
+        (spit (lock-of env) "{:pid (")
+        (is (= [:run-in-progress] (map :problem (:problems (run-it! env agents [step-impl] {:force-unlock? true})))))
+        (is (= "{:pid (" (slurp (lock-of env))))))
+    (testing "a stale lock is replaced by the forced run's own"
+      (let [env (setup!)]
+        (spit (lock-of env) (pr-str {:pid 99999999 :host host}))
+        (is (= me (:pid (edn/read-string (slurp (:lock (sut/acquire-lock! (:dir env) true)))))))))
+    (testing "simultaneous forced acquisitions of a stale lock: exactly one wins"
+      (dotimes [_ 25]
+        (let [env (setup!) go (promise)]
+          (spit (lock-of env) (pr-str {:pid 99999999 :host host}))
+          (let [rs (doall (for [_ (range 4)]
+                            (future @go (sut/acquire-lock! (:dir env) true))))]
+            (deliver go true)
+            (is (= 1 (count (filter :lock (map deref rs)))))))))))
+
+(deftest force-unlock-against-a-live-run-changes-nothing
+  (let [env    (setup!)
+        agents {:impl (script-agent "cat >/dev/null; touch src/started; sleep 3; echo done > src/done")}
+        lock   (io/file (:dir env) "lock")
+        first-run (future (run-it! env agents [step-impl]))]
+    (is (wait-for #(.exists (io/file (:root env) "src/started"))) "the agent is running")
+    (let [before (slurp lock)
+          second (run-it! env agents [step-impl] {:force-unlock? true :worktree? true})]
+      (is (= :problems (:status second)))
+      (is (= [:run-in-progress] (map :problem (:problems second))))
+      (is (nil? (:record second)) "no run was opened")
+      (is (= before (slurp lock)) "the lock is untouched")
+      (is (not (.exists (io/file (:root env) "src/done"))) "the agent was not disturbed early")
+      (is (not (.exists (io/file (:root env) ".switchfield/worktrees")))))
+    (let [r (deref first-run 60000 :timeout)]
+      (is (= :success (:status r)) "the first run finishes undisturbed")
+      (is (.exists (io/file (:root env) "src/done")))
+      (is (not (.exists lock)))
+      (is (= 1 (count (state/runs (saved-store (:dir env))))) "only one run was ever published"))))
+
+(deftest simultaneous-forced-runs-have-one-winner
+  (let [env    (setup!)
+        agents {:impl (script-agent "cat >/dev/null; sleep 2; true")}
+        go     (promise)
+        rs     (doall (for [_ (range 2)]
+                        (future @go (run-it! env agents [step-impl] {:force-unlock? true}))))]
+    (spit (io/file (:dir env) "lock") (pr-str {:pid 99999999 :host (.getHostName (InetAddress/getLocalHost))}))
+    (deliver go true)
+    (let [statuses (sort (map #(:status (deref % 60000 {:status :timeout})) rs))]
+      (is (= [:problems :success] statuses)))))
+
+(deftest resume-read-happens-under-the-run-lock
+  (let [host (.getHostName (InetAddress/getLocalHost))
+        reads (atom [])
+        real  state/unfinished-run
+        spy   (fn [env] (fn [store] (swap! reads conj (.exists (io/file (:dir env) "lock"))) (real store)))]
+    (testing "a held lock: no saved state is read and nothing is dispatched"
+      (let [env (setup!)]
+        (spit (io/file (:dir env) "lock")
+              (pr-str {:pid (.pid (java.lang.ProcessHandle/current)) :host host}))
+        (with-redefs [state/unfinished-run (spy env)
+                      git/dirty-paths (fn [& _] (throw (ex-info "worktree touched" {})))]
+          (is (= [:run-in-progress]
+                 (map :problem (:problems (run-it! env {:impl (script-agent "echo ran > src/ran")}
+                                                   [step-impl] {:worktree? true}))))))
+        (is (empty? @reads))
+        (is (not (.exists (io/file (:root env) "src/ran"))))))
+    (testing "a free lock: the resume read sees the lock held, and problems release it"
+      (let [env (setup!)]
+        (with-redefs [state/unfinished-run (spy env)]
+          (is (= :problems (:status (run-it! env {:impl (script-agent "true")} [{:agent :ghost}]))))
+          (is (= :success (:status (run-it! env {:impl (script-agent "cat >/dev/null")} [step-impl])))))
+        (is (= [true true] @reads))
+        (is (not (.exists (io/file (:dir env) "lock"))))))))
 
 (deftest bundled-example-passes-the-runners-own-checks
   (let [dir "resources/timetable"
@@ -343,6 +433,16 @@
 
 (defn- problem-kinds [r] (map :problem (:problems r)))
 
+(deftest stage-commits-succeed-when-signing-is-required-but-unusable
+  (let [env (setup!)
+        _   (gt/require-signing-with-missing-gpg! (:root env))
+        r   (wt-run env {:impl (script-agent "cat >/dev/null; echo new > src/new.clj")} [step-impl])
+        wt  (wt-path env "r1")]
+    (is (= :success (:status r)))
+    (is (= "N" (str/trim (gt/sh! wt "git" "log" "-1" "--format=%G?"))))
+    (is (= ["src/new.clj"]
+           (str/split-lines (gt/sh! wt "git" "show" "--name-only" "--format=" "HEAD"))))))
+
 (deftest worktree-run-isolates-the-main-checkout
   (let [env  (setup!)
         head (str/trim (gt/sh! (:root env) "git" "rev-parse" "HEAD"))
@@ -477,10 +577,10 @@
 
 (deftest reserved-db-state-is-never-snapshotted-or-rolled-back
   (doseq [[label run script]
-          [["worktree" wt-run (str "cat >/dev/null; mkdir -p ../../main/db; "
-                                   "echo x > ../../main/db/scratch.txt; echo y > deps.edn")]
-           ["in place" run-it! (str "cat >/dev/null; mkdir -p .switchfield/main/db; "
-                                    "echo x > .switchfield/main/db/scratch.txt; echo y > deps.edn")]]]
+          [["worktree" wt-run (str "cat >/dev/null; mkdir -p ../../main/db/datahike; "
+                                   "echo x > ../../main/db/datahike/scratch.txt; echo y > deps.edn")]
+           ["in place" run-it! (str "cat >/dev/null; mkdir -p .switchfield/main/db/datahike; "
+                                    "echo x > .switchfield/main/db/datahike/scratch.txt; echo y > deps.edn")]]]
     (testing label
       (let [env (setup!)
             r   (run env {:impl (script-agent script :max-violation-retries 0)} [step-impl])]
@@ -489,7 +589,7 @@
           (is (= [{:violation :out-of-jurisdiction :path "deps.edn"}]
                  (:violations (first (attempts r))))))
         (testing "the rollback left db/ alone"
-          (is (= "x\n" (slurp (io/file (:dir env) "db/scratch.txt")))))))))
+          (is (= "x\n" (slurp (io/file (:dir env) "db/datahike/scratch.txt")))))))))
 
 (deftest an-in-place-run-ignores-earlier-run-worktrees
   (let [env (setup!)]
@@ -1376,3 +1476,15 @@
         (let [r (run-native! env "codex" "I" :skills [:acd] :defined {:acd {:path "skills/acd"}})]
           (is (= :step-failed (:status r)) link)
           (is (= "precious" (slurp precious)) link))))))
+
+(deftest legacy-db-refuses-before-lock-or-dispatch
+  (let [env (setup!)
+        legacy (io/file (:dir env) "db" "data.mdb")]
+    (io/make-parents legacy)
+    (spit legacy "d")
+    (let [e (try (run-it! env {:impl (script-agent "echo ran > ran.txt")} [step-impl])
+                 (catch clojure.lang.ExceptionInfo e e))]
+      (is (= :legacy-state-detected (:kind (ex-data e))))
+      (is (= "d" (slurp legacy)))
+      (is (not (.exists (io/file (:dir env) "lock"))) "no run lock taken")
+      (is (not (.exists (io/file (:root env) "ran.txt"))) "nothing dispatched"))))

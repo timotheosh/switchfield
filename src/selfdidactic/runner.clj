@@ -45,26 +45,89 @@
 
 ;; -- Lock ---------------------------------------------------------------
 
+(defn- create-lock!
+  "Create the lock file atomically; true, or false when it exists."
+  [^File f data]
+  (try
+    (Files/writeString (.toPath f) (pr-str data)
+                       (into-array OpenOption [StandardOpenOption/CREATE_NEW
+                                               StandardOpenOption/WRITE]))
+    true
+    (catch FileAlreadyExistsException _ false)))
+
+(defn- held-problem
+  "The problem for the lock file as it is now."
+  [^File f host]
+  (let [held (try (edn/read-string (slurp f)) (catch Exception _ {}))]
+    (pipeline/lock-problem
+     held host (and (map? held) (:pid held) (pid-alive? (:pid held))))))
+
+(defn- with-clear-guard
+  "Call (f) holding an OS lock on dir/lock.guard, so that concurrent forced runs
+  take turns; nil when another holder has it."
+  [dir f]
+  (with-open [ch (java.nio.channels.FileChannel/open
+                  (.toPath (io/file dir "lock.guard"))
+                  (into-array OpenOption [StandardOpenOption/CREATE StandardOpenOption/WRITE]))]
+    (when-let [guard (try (.tryLock ch)
+                          (catch java.nio.channels.OverlappingFileLockException _ nil))]
+      (try (f) (finally (.release ^java.nio.channels.FileLock guard))))))
+
 (defn acquire-lock!
   "Create the run lock atomically; {:lock file} or {:problem ...}. A held lock
-  is never cleared unless force? is set."
+  is cleared, when force? is set, only if it is stale (same host, holder dead);
+  a live, foreign-host or unreadable lock is refused and left untouched."
   [dir force?]
   (let [f    (io/file dir "lock")
         host (hostname)
         data {:pid (.pid (java.lang.ProcessHandle/current)) :host host
-              :since (str (Instant/now))}]
+              :since (str (Instant/now))}
+        busy {:problem {:problem :run-in-progress :lock {}}}]
     (.mkdirs (io/file dir))                 ; a branch may have no overrides
-    (when force? (.delete f))
-    (try
-      (Files/writeString (.toPath f) (pr-str data)
-                         (into-array OpenOption [StandardOpenOption/CREATE_NEW
-                                                 StandardOpenOption/WRITE]))
-      {:lock f}
-      (catch FileAlreadyExistsException _
-        (let [held (try (edn/read-string (slurp f)) (catch Exception _ {}))]
-          {:problem (pipeline/lock-problem
-                     held host (and (map? held) (:pid held) (pid-alive? (:pid held))))})))))
+    (cond
+      (create-lock! f data) {:lock f}
+      (not force?) {:problem (held-problem f host)}
+      :else
+      (or (with-clear-guard
+            dir
+            (fn []
+              (let [p (held-problem f host)]
+                (cond
+                  (and (not (.exists f)) (create-lock! f data)) {:lock f}
+                  (not= :stale-lock (:problem p)) {:problem p}
+                  (do (.delete f) (create-lock! f data)) {:lock f}
+                  :else {:problem (held-problem f host)}))))
+          busy))))
 
+;; -- Lease watch --------------------------------------------------------
+(def lease-poll-ms
+  "How often, in milliseconds, the lease watch checks while agents run that the
+  local lock file still names this run, the PostgreSQL run-lock session is
+  alive and the store epoch is still held. It is the window in which a
+  displaced runner's agent can still touch the worktree before it is killed;
+  shorten it if measurements show that window is too large. A run's ctx may
+  override it with :lease-poll-ms."
+  1000)
+(defn- read-lock
+  "Action: who the lock file names, {:pid :host}, or nil. :since is left out
+  because a worktree restore can rewrite the file with its earlier content."
+  [^File f]
+  (try (select-keys (edn/read-string (slurp f)) [:pid :host]) (catch Exception _ nil)))
+(defn- lease-held?
+  "Action: does this run still own its scope? A store that is merely busy
+  (the check throws) is not treated as lost; the next poll checks again, and
+  the epoch compare-and-set on publish is the guarantee."
+  [{:keys [run-lock lock-data store pg-lock]}]
+  (try (and (= lock-data (read-lock run-lock))
+            (or (nil? pg-lock) (= {:held? false} pg-lock) (state/run-lock-held? pg-lock))
+            (try (state/epoch-held? store) (catch Throwable _ true)))
+       (catch Throwable _ false)))
+(defn- displaced? [{:keys [displaced]}] (boolean (and displaced @displaced)))
+(defn- lose-ownership!
+  "Mark the run displaced and stop every agent tree through the run's :stop."
+  [{:keys [displaced stop]}]
+  (reset! displaced true)
+  (harness/stop! stop))
 ;; -- Stopping -----------------------------------------------------------
 
 (defn stop-file
@@ -83,12 +146,15 @@
 (defn- stopped! []
   (throw (ex-info "Run stopped" {:kind :stopped})))
 
+(defn- ownership-lost-result []
+  {:status :ownership-lost
+   :message "Ownership of this scope was lost to another runner; agents were stopped and nothing more was saved."})
 (defn- with-stopping
   "Call (f ctx) with a :stop that the stop file or a JVM shutdown (Ctrl+C,
   kill) triggers; {:status :stopped} when f unwound because of it. `release!`
   runs before a waiting shutdown is let go."
   [{:keys [dir] :as ctx} release! f]
-  (let [ctx  (assoc ctx :stop (harness/new-stop))
+  (let [ctx  (assoc ctx :stop (harness/new-stop) :displaced (atom false))
         done (promise)
         ;; The hook waits on done rather than joining the run thread, which may
         ;; be blocked in System/exit.
@@ -104,9 +170,22 @@
                    "switchfield-stop-watcher")
       (.setDaemon true)
       (.start))
-    (try (f ctx)
+    ;; The lease watch runs for as long as agents may, not only at dispatch and publish.
+    (doto (Thread. (fn []
+                     (while (not (deref done (:lease-poll-ms ctx lease-poll-ms) false))
+                       ;; A throw must not kill the watcher: it would end the fence silently.
+                       (try (when-not (lease-held? ctx) (lose-ownership! ctx))
+                            (catch Throwable _ nil))))
+                   "switchfield-lease-watcher")
+      (.setDaemon true)
+      (.start))
+    (try (let [r (f ctx)] (if (displaced? ctx) (ownership-lost-result) r))
          (catch clojure.lang.ExceptionInfo e
-           (if (= :stopped (:kind (ex-data e))) {:status :stopped} (throw e)))
+           ;; A publish the epoch rejected is a loss like any other: kill the trees.
+           (when (= :ownership-lost (:kind (ex-data e))) (lose-ownership! ctx))
+           (cond (displaced? ctx) (ownership-lost-result)
+                 (= :stopped (:kind (ex-data e))) {:status :stopped}
+                 :else (throw e)))
          (finally
            (release!)
            (.delete (stop-file dir))
@@ -656,10 +735,20 @@
                  (when (= :ok status) (event :done)))
       entry)))
 
+(defn- maintain!
+  "Collect superseded state nodes at a safe point: the run lock is held and no
+  agent is mid-write. A failure is logged and never fails the run."
+  [store opts]
+  (let [{:keys [status removed kind]} (state/maintain! store opts)]
+    (case status
+      :collected (log/info (str "state maintenance removed " removed " superseded nodes"))
+      :failed (log/warn (str "state maintenance failed (" (name kind) "); it will retry later"))
+      nil)))
 (defn- finish!
-  "Record how the run ended in Datalevin, then in the run record."
+  "Record how the run ended in the state store, then in the run record."
   [{:keys [store eid]} record status steps step-index worktree]
   (state/finish-run! store eid status)
+  (maintain! store {:force? true})
   (append! record (cond-> {:entry :terminal :status status :step step-index}
                     worktree (assoc :worktree worktree)))
   (cond-> {:status status :step step-index :steps steps :record (str record)}
@@ -672,7 +761,8 @@
   (state/record-stage! store eid
                        {:group g :fingerprint (get fingerprints g) :entering entering
                         :after-tree (get-in entry [:after :tree])}
-                       cursor))
+                       cursor)
+  (maintain! store {}))
 
 (defn- base-head
   "The commit a worktree run's branch started from: the saved run's when it is
@@ -692,7 +782,7 @@
                          (str "switchfield: stage " (inc g) " (" (name (:agent entry)) ") of run " run-id)))))
 
 (defn- begin-state!
-  "Open this invocation's run in Datalevin: the saved run when resuming, else a
+  "Open this invocation's run in the state store: the saved run when resuming, else a
   new one (a restart supersedes the saved run, keeping its history). Returns
   the entity id."
   [{:keys [store run-id worktree? saved saved-run restart? generation base-head]} baseline-tree]
@@ -752,6 +842,7 @@
         (let [members  (mapv #(vector % (nth steps %)) (nth groups g))
               entering {:g g :redirects redirects :context {} :feedback pending}
               entry    (run-stage! ctx members record (count steps) {})
+              _        (when (displaced? ctx) (stopped!))
               pending  (state/pending-findings store (:eid ctx))
               done     (conj done entry)
               i        (:step entry)
@@ -793,24 +884,11 @@
    :existing-trees (set (filter #(git/tree-exists? root %)
                                 (cons (:baseline-tree saved) (map :after-tree (:stages saved)))))})
 
-(defn run-pipeline!
-  "Run the named pipeline sequentially, or continue its branch's unfinished run
-  (any run that did not succeed) after checking its saved state against the
-  work dir; :restart? starts over from the first step instead, cleaning the
-  run's work dir and keeping the history. ctx: :config :timetable
-  :pipeline-name :spec {:path :contents} :root (repo top level) :branch
-  :dir (the branch's state directory), :timetable-dirs (where prompt files
-  are read from, lowest precedence first; defaults to [dir]) :force-unlock?
-  :restart?, and for worktree runs :worktree? :allow-dirty?. A new run's id is
-  generated, or taken from :run-id.
-  A stop-file, Ctrl+C or kill stops it (see with-stopping).
-  Returns {:status :success|:step-failed|:violations|:stopped ...} or
-  {:status :problems :problems [...]} before anything has run."
-  [{:keys [dir root branch timetable pipeline-name force-unlock?] :as ctx}]
-  (let [store    (if-let [uri (get-in ctx [:config :datalevin :uri])]
-                   (state/remote-store uri (hostname) (.getCanonicalPath (io/file dir)))
-                   (state/local-store (get-in ctx [:config :storage :backend]) dir))
-        writes   (pipeline/writes-list timetable pipeline-name)
+(defn- prepare
+  "Read the saved run and calculate the run's context and problems. Call only
+  while holding the run lock: the resume read is authoritative only then."
+  [{:keys [dir root branch timetable pipeline-name store] :as ctx}]
+  (let [writes   (pipeline/writes-list timetable pipeline-name)
         saved    (when dir (state/unfinished-run store))
         restart? (boolean (:restart? ctx))
         adopt?   (boolean (and saved (or (not restart?)
@@ -820,7 +898,7 @@
         probe?   (and (:worktree? ctx) root eb)
         ctx      (assoc ctx
                         :skill-homes (atom #{})
-                        :writes writes :store store :run-id run-id :eb eb :restart? restart?
+                        :writes writes :run-id run-id :eb eb :restart? restart?
                         :saved-run saved
                         :saved (when adopt? saved)
                         :generation (if (and adopt? restart?) (inc (:generation saved)) 0)
@@ -835,17 +913,56 @@
         ctx      (assoc ctx :fingerprints (stage-fingerprints ctx))
         plan     (when (and adopt? (not restart?))
                    (pipeline/resume-plan saved (reconcile-inputs root ctx saved)))
-        ctx      (assoc ctx :plan plan)
-        problems (pipeline/pipeline-problems (assoc ctx :resume-plan (:plan ctx)))]
-    (if (seq problems)
-      {:status :problems :problems problems}
-      (let [{:keys [lock problem]} (acquire-lock! dir force-unlock?)]
-        (if problem
-          {:status :problems :problems [problem]}
-          (with-stopping ctx
-            (fn []
-              (try (let [decl (plugins/skills-declaration (:config ctx))]
-                     (doseq [home @(:skill-homes ctx)]
-                       (remove-run-skills! home decl run-id)))
-                   (finally (.delete ^File lock))))
-            execute!))))))
+        ctx      (assoc ctx :plan plan)]
+    (assoc ctx :problems (pipeline/pipeline-problems (assoc ctx :resume-plan plan)))))
+
+(defn run-pipeline!
+  "Run the named pipeline sequentially, or continue its branch's unfinished run
+  (any run that did not succeed) after checking its saved state against the
+  work dir; :restart? starts over from the first step instead, cleaning the
+  run's work dir and keeping the history. ctx: :config :timetable
+  :pipeline-name :spec {:path :contents} :root (repo top level) :branch
+  :dir (the branch's state directory), :timetable-dirs (where prompt files
+  are read from, lowest precedence first; defaults to [dir]) :force-unlock?
+  :restart?, and for worktree runs :worktree? :allow-dirty?. A new run's id is
+  generated, or taken from :run-id.
+  The run lock is taken first and the saved run is read under it, so no agent
+  or worktree change, and no authoritative resume read, precedes ownership.
+  A stop-file, Ctrl+C or kill stops it (see with-stopping).
+  Returns {:status :success|:step-failed|:violations|:stopped|:ownership-lost ...} or
+  {:status :problems :problems [...]} before anything has run."
+  [{:keys [dir force-unlock?] :as ctx}]
+  (let [store (state/configured-store (:config ctx) dir)
+        _ (state/check-legacy! dir)      ; before the lock, before anything is created
+        {:keys [lock problem]} (acquire-lock! dir force-unlock?)]
+    (if problem
+      {:status :problems :problems [problem]}
+      (let [pg-lock (try (state/run-lock! store)
+                         (catch Throwable t (.delete ^File lock) (throw t)))
+            lock-data (read-lock lock)
+            ;; Never delete a lock file that another runner has since taken.
+            release! (fn [] (state/release-run-lock! pg-lock)
+                       (when (= lock-data (read-lock lock)) (.delete ^File lock)))]
+        (if (= {:held? false} pg-lock)
+          (do (.delete ^File lock)
+              {:status :problems
+               :problems [{:problem :run-in-progress :lock {}
+                           :message "another run holds this scope's PostgreSQL run lock"}]})
+          (let [ctx (try (prepare (assoc ctx :store store :pg-lock pg-lock
+                                        :run-lock lock :lock-data lock-data))
+                         (catch Throwable t (release!) (throw t)))
+                ;; Ownership epoch: bumped once the run is known to proceed; every publish checks it.
+                ctx (if (seq (:problems ctx))
+                      ctx
+                      (try (update ctx :store state/acquire-epoch!)
+                           (catch Throwable t (release!) (throw t))))]
+            (if (seq (:problems ctx))
+              (do (release!)
+                  {:status :problems :problems (:problems ctx)})
+              (with-stopping ctx
+                (fn []
+                  (try (let [decl (plugins/skills-declaration (:config ctx))]
+                         (doseq [home @(:skill-homes ctx)]
+                           (remove-run-skills! home decl (:run-id ctx))))
+                       (finally (release!))))
+                execute!))))))))

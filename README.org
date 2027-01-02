@@ -92,9 +92,36 @@ The UI is currently only tested on Linux. Windows and macOS binaries are
 provided as a courtesy; their availability does not mean the UI has been tested
 on those platforms. If you encounter problems, please
 [[https://github.com/timotheosh/switchfield/issues][open an issue]] with your platform, Java version, and any error output.
-The default embedded Datalevin backend's native libraries do not support Intel
-macOS. The optional [[file:doc/manual.org#local-execution-state][MVStore local backend]] avoids the database's native
-dependencies; JavaFX and the target platform still need separate testing.
+The default state store is embedded H2 through Datahike, which is pure JVM
+and has no native-library platform limits; JavaFX and the target platform still need separate testing.
+
+*** Portable JAR
+The release also carries =switchfield-jvm.jar=, a single JAR without JavaFX
+or any native library. Run it with Java 21. With no arguments it serves the
+browser UI on =127.0.0.1:7777=, the same as =--headless=; every other option
+behaves as in the desktop JARs. The platform JARs above are unchanged and still
+open the desktop UI when started with no arguments.
+#+begin_example
+$ java -jar /path/to/switchfield-jvm.jar
+#+end_example
+CI smoke-tests this exact JAR on Java 21 on linux-x64, linux-arm64,
+windows-x64 and macos-arm64. Other platforms, FreeBSD included, are not tested.
+
+*** Execution state
+Runs are checkpointed in embedded H2 by default, so nothing else needs to be
+installed. To share one database across checkouts, set
+=storage.backend = "datahike-postgresql"= and add a =[postgresql]= table.
+Passwords come from the user-level config or an environment variable, never a
+repository file. Withholding the variable from agents is not isolation; see
+"Credential isolation limits" in the manual. See the [[file:doc/manual.org#local-execution-state][manual]] for configuration, credentials, TLS, database
+permissions, backup and recovery.
+
+#+begin_warning
+*Breaking change:* state written by earlier versions (Datalevin, MVStore) is not
+migrated and is not read. Switchfield refuses to run on it (exit code 7,
+=:legacy-state-detected=) and never modifies it. Unfinished runs in old state do
+not resume. See the [[file:CHANGELOG.org][changelog]] for the steps to archive or remove it.
+#+end_warning
 
 From inside your Git project's directory, start the local server:
 #+begin_example
@@ -255,9 +282,13 @@ To run the UI from source, compile the front end once, then start it:
 #+begin_example
 $ npm ci
 $ npx shadow-cljs compile app
-$ clojure -M:run
+$ clojure -M:run --headless      # base classpath, no JavaFX
+$ clojure -M:desktop:run         # desktop window, adds JavaFX
 #+end_example
 
+No =--add-opens= flags are needed: they existed only for Datalevin, which is gone.
+Child runs, the JAR manifest and CI pass none (verified on the built JAR and with
+real child runs).
 JavaFX windows use the circuit mark from the loading graphic as their icon.
 For a Linux application-menu entry, edit the paths in
 [[file:contrib/linux/switchfield.desktop][the desktop file template]]; the
@@ -275,7 +306,7 @@ The native regression tests use disposable Git projects and preferences. After
 compiling the frontend, run them on a graphical desktop with:
 
 #+begin_example
-$ SWITCHFIELD_TEST_DESKTOP=1 clojure -M:test -e "(require 'selfdidactic.ui.desktop-test) (let [r (clojure.test/run-tests 'selfdidactic.ui.desktop-test)] (System/exit (+ (:fail r) (:error r))))"
+$ SWITCHFIELD_TEST_DESKTOP=1 clojure -M:test:desktop:desktop-test -e "(require 'selfdidactic.ui.desktop-test) (let [r (clojure.test/run-tests 'selfdidactic.ui.desktop-test)] (System/exit (+ (:fail r) (:error r))))"
 #+end_example
 
 ** Releasing
@@ -286,7 +317,7 @@ either method:
 
 - GitHub UI: open Releases, choose *Draft a new release*, create or select the
   matching =v= tag (for example =v0.1.0-beta.1=), target =master=, enter the
-  release notes, mark a beta as a prerelease, and publish it. The workflow
+  release notes (from =CHANGELOG.org=), mark a beta as a prerelease, and publish it. The workflow
   attaches the JARs after the builds pass. This requires mutable releases so
   that assets can be added after publication.
 - GitHub CLI: create and publish the release, for example:
@@ -297,9 +328,12 @@ $ gh release create v0.1.0-beta.1 --target master --prerelease --generate-notes
 
 CI runs the test suite on Linux x64, compiles the shared front end once, builds
 the four platform-specific JARs on native runners and smoke-tests each packaged
-JAR's version, JavaFX resources and Datalevin storage. Once all builds succeed,
+JAR's version, JavaFX resources and embedded H2 state storage. Once all builds succeed,
 CI attaches missing JARs to the published release, preserving its notes and
-existing assets. GitHub supplies the two source archives automatically.
+existing assets. The portable =switchfield-jvm.jar= ships independently: it is
+attached once its build and the four-platform smoke tests pass, even if a
+desktop packaging job fails or is skipped (that job still fails the run, so
+rerun it to add the missing desktop JAR). GitHub supplies the two source archives automatically.
 Use =--prerelease= when publishing a beta with =gh=. Pushing tags or merging
 to =master= does not publish releases. Only publishing a release with a
 matching =v= tag triggers this automated attachment of JARs.
@@ -308,15 +342,9 @@ from GitHub Actions.
 
 ** Roadmap
 
-*** TODO Mature the JVM-only MVStore backend
-
-Retain Datalevin's Datalog and transaction preparation, with native Datalevin
-storage and JVM-only MVStore as selectable local backends. Improve MVStore's
-large-history performance and add migration between the local backends. Verify
-headless operation on FreeBSD and OmniOS as well as the current release platforms
-before reconsidering the default. JavaFX desktop portability is a separate
-concern.
-
+*** TODO Verify headless operation on FreeBSD and OmniOS
+Check the JVM-only build there, in addition to the current release platforms.
+JavaFX desktop portability is a separate concern.
 ** License
 :PROPERTIES:
 :CUSTOM_ID: license

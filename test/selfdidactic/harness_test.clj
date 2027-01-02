@@ -2,6 +2,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [selfdidactic.credential :as credential]
             [selfdidactic.harness :as sut])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -35,6 +36,26 @@
   (testing "stdin and env reach the child"
     (is (= "hello VAL\n"
            (:out (sh "printf '%s ' \"$(cat)\"; echo \"$V\"" {:stdin "hello" :env {"V" "VAL"}})))))
+
+  (testing "the password_env variable is withheld from harness commands, others pass"
+    (try
+      (sut/withhold-env! "SWITCHFIELD_TEST_DUMMY_PW")
+      (is (= "[][keep]\n"
+             (:out (sh "echo \"[$SWITCHFIELD_TEST_DUMMY_PW][$K]\""
+                       {:env {"SWITCHFIELD_TEST_DUMMY_PW" "dummy-secret" "K" "keep"}}))))
+      (sut/withhold-env! nil)
+      (is (= "[dummy-secret]\n"
+             (:out (sh "echo \"[$SWITCHFIELD_TEST_DUMMY_PW]\""
+                       {:env {"SWITCHFIELD_TEST_DUMMY_PW" "dummy-secret"}}))))
+      (finally (sut/withhold-env! nil))))
+
+  (testing "a trusted Switchfield process still resolves the withheld variable itself"
+    (try
+      (sut/withhold-env! "HOME")
+      (is (= "" (str/trim (:out (sh "echo \"$HOME\"")))))
+      (is (= (System/getenv "HOME")
+             (credential/resolve-password! {:password_env "HOME"})))
+      (finally (sut/withhold-env! nil))))
 
   (testing "a missing binary is a :harness-error"
     (is (= :harness-error (:process (sut/start ["/definitely/not/here"] (temp-dir))))))
@@ -175,3 +196,15 @@
           (let [result (sut/start [command "argument with spaces"] dir)]
             (is (= :ok (:process result)))
             (is (= "argument with spaces" (:out result)))))))))
+(deftest stop-kills-the-whole-tree-including-grandchildren
+  (let [dir (temp-dir)
+        marker (str dir "/marker")
+        stop (sut/new-stop)
+        run (future (sut/start ["sh" "-c" (str "sh -c '(while true; do echo x >> " marker "; sleep 0.05; done) & wait' & wait")]
+                               dir {:stop stop}))]
+    (while (not (.exists (java.io.File. marker))) (Thread/sleep 20))
+    (sut/stop! stop)
+    (deref run 10000 :hung)
+    (let [size #(.length (java.io.File. marker)) before (size)]
+      (Thread/sleep 400)
+      (is (= before (size)) "the grandchild stopped writing"))))

@@ -40,6 +40,76 @@ jobs:
           path: resources/public/js/
           if-no-files-found: error
 
+  # Portable JVM JAR: built once here, then downloaded unchanged by the smoke jobs.
+  jvm-jar:
+    if: github.event_name != 'release' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: {distribution: temurin, java-version: '21', problem-matcher: true}
+      - uses: actions/setup-node@v7
+        with: {node-version: '22', cache: npm}
+      - uses: DeLaGuardo/setup-clojure@13.8.0
+        with: {cli: '1.12.8.1686'}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deps.edn') }}
+      # The end-to-end check drives git.
+      - run: git config --global user.email ci@example.com && git config --global user.name CI
+      # uber-jvm needs resources/public/js/main.js.
+      - run: npm ci && npx shadow-cljs release app
+      - run: clojure -T:build uber-jvm
+      - run: dev/verify_jvm_jar.sh target/switchfield-jvm.jar
+      - uses: actions/upload-artifact@v7
+        with:
+          name: switchfield-jvm-jar
+          path: target/switchfield-jvm.jar
+          if-no-files-found: error
+  # Runs the exact JAR from `jvm-jar` on each hosted platform. Only these platforms are
+  # tested, so only these may be claimed as supported. FreeBSD has no GitHub-hosted
+  # runner and is not tested here. The repo checkout supplies only the dev/*.clj scripts;
+  # the JAR is the sole runtime classpath.
+  jvm-smoke:
+    needs: jvm-jar
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, platform: linux-x64, arch: x64}
+          - {os: ubuntu-24.04-arm, platform: linux-arm64, arch: aarch64}
+          - {os: windows-latest, platform: windows-x64, arch: x64}
+          - {os: macos-latest, platform: macos-arm64, arch: aarch64}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          architecture: ${{ matrix.arch }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: switchfield-jvm-jar
+          path: jvm-jar
+      - name: Smoke-test portable JAR
+        shell: bash
+        run: |
+          jar=jvm-jar/switchfield-jvm.jar
+          test -s "$jar"
+          actual=$(java -jar "$jar" --version)
+          echo "$actual"
+          test -n "${actual%$'\r'}"
+          # Real H2 write and read. RUNNER_TEMP is a native path on Windows (backslashes).
+          java -cp "$jar" clojure.main dev/release_smoke.clj --portable
+          # Hard kill (Runtime.halt) after a write, then read in a new JVM.
+          dir="$RUNNER_TEMP/switchfield-durability-${{ matrix.platform }}"
+          rm -rf "$dir"
+          java -cp "$jar" clojure.main dev/smoke_durability.clj write "$dir"
+          java -cp "$jar" clojure.main dev/smoke_durability.clj read "$dir"
   package:
     if: (github.event_name == 'release' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch'
     needs: build
@@ -90,8 +160,7 @@ jobs:
               exit 1
             fi
           fi
-          java --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED \
-            -cp "$jar" clojure.main dev/release_smoke.clj "$WEBKIT_NATIVE"
+          java -cp "$jar" clojure.main dev/release_smoke.clj "$WEBKIT_NATIVE"
       - name: Name platform JAR
         shell: bash
         env:
@@ -143,4 +212,36 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" "${missing[@]}"
           else
             echo 'All four JARs are already attached.'
+          fi
+
+  # The portable JAR ships independently of the desktop matrix: this job does not depend on
+  # `package`, so a failed or skipped desktop leg neither blocks nor delays it, and that
+  # leg still fails the workflow run visibly. The release is published by a human; this
+  # only attaches the asset.
+  release-jvm:
+    if: github.event_name == 'release' && startsWith(github.ref, 'refs/tags/v')
+    needs: [jvm-jar, jvm-smoke]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: switchfield-release-jvm-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: switchfield-jvm-jar
+          path: release-assets
+      - name: Attach portable JAR to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          file=release-assets/switchfield-jvm.jar
+          test -s "$file"
+          assets=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')
+          if grep -Fxq -- "${file##*/}" <<< "$assets"; then
+            echo 'switchfield-jvm.jar is already attached.'
+          else
+            gh release upload "$GITHUB_REF_NAME" "$file"
           fi

@@ -1,0 +1,34 @@
+#+title: Changelog
+
+Copy the matching section into the GitHub release notes when publishing (see
+/Releasing/ in =README.org=).
+
+* Unreleased
+
+Every git process the orchestrator starts now runs with =commit.gpgsign=false= and
+=tag.gpgsign=false= (passed with =-c=, no config changed), so it can run as an unattended service.
+
+** Breaking: new state storage, no migration
+
+Execution state is now kept by Datahike. Datalevin and MVStore are removed.
+
+- The default backend is embedded H2 (=storage.backend = "datahike-h2"=).
+  Optionally set =storage.backend = "datahike-postgresql"= and add a
+  =[postgresql]= table (see =resources/switchfield.toml=).
+- Existing Datalevin and MVStore state is not read and not migrated. Runs that
+  were unfinished before the upgrade do not resume; start them again.
+- Switchfield refuses to start with a =:legacy-state-detected= error (exit code
+  7) when a branch's state directory, =<repo>/.switchfield/<branch>/db/=, holds
+  legacy contents (=data.mdb=, =lock.mdb=, =state.mv.db= or any entry other than
+  =datahike/= and =binding.edn=), or when the configuration uses a =[datalevin]=
+  table or the =datalevin= or =mvstore= backend. The error message names the
+  directory. Switchfield never deletes, moves or changes those files.
+- To continue, archive or remove the old =db/= for each affected branch:
+
+#+begin_example
+$ mv .switchfield/<branch>/db .switchfield/<branch>/db.legacy-backup   # archive
+$ rm -r .switchfield/<branch>/db                                       # or remove
+#+end_example
+
+  Archive under a name that is not =db=; a renamed copy is not inspected.
+- The Datalevin dependency and its JVM flags (=--add-opens=) are gone.

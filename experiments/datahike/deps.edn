@@ -1,0 +1,9 @@
+{:paths ["."]
+ :deps {org.clojure/clojure {:mvn/version "1.12.6"}
+        ;; Same newer RoaringBitmap already resolved in the parent project.
+        org.roaringbitmap/RoaringBitmap {:mvn/version "1.6.29"}
+        org.clojure/tools.logging {:mvn/version "1.2.4"}
+        org.replikativ/datahike {:mvn/version "0.8.2029"}
+        org.replikativ/konserve-jdbc {:mvn/version "0.2.101"}
+        com.h2database/h2 {:mvn/version "2.3.232"}
+        org.postgresql/postgresql {:mvn/version "42.7.4"}}}
