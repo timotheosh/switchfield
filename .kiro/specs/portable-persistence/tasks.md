@@ -135,3 +135,7 @@ Ordering constraint: task 1.2 must be resolved, and any fallback recorded in `de
 - [x] 12. Follow-up: CI fix for PR 67
   - [x] 12.1 Fix the `jvm-jar` CI failure: the leftover-process check in `dev/verify_jvm_jar.sh` matches its own command line when the JAR path is passed as an argument (CI does, local default does not). Match only java processes, audit the other dev scripts for the same self-match, make the smoke call use `--portable`, and reproduce by running the script exactly as CI does (with the argument)
     - _Requirements: R8.1_
+
+- [x] 13. Manual verification
+  - [x] 13.1 Rebuild `target/switchfield-jvm.jar` and run the Linux UI stop, start and resume flow against it, then check what the UI itself reports
+    - _Requirements: R1.5_
