@@ -104,8 +104,9 @@ open the desktop UI when started with no arguments.
 #+begin_example
 $ java -jar /path/to/switchfield-jvm.jar
 #+end_example
-CI smoke-tests this exact JAR on Java 21 on linux-x64, linux-arm64,
-windows-x64 and macos-arm64. Other platforms, FreeBSD included, are not tested.
+CI smoke-tests this exact JAR on Java 21 on linux-x64, linux-arm64 and
+windows-x64 on every build. macOS arm64 is smoke-tested when runner capacity
+allows and is advisory for release. Other platforms, FreeBSD included, are not tested.
 
 *** Execution state
 Runs are checkpointed in embedded H2 by default, so nothing else needs to be
@@ -331,7 +332,8 @@ the four platform-specific JARs on native runners and smoke-tests each packaged
 JAR's version, JavaFX resources and embedded H2 state storage. Once all builds succeed,
 CI attaches missing JARs to the published release, preserving its notes and
 existing assets. The portable =switchfield-jvm.jar= ships independently: it is
-attached once its build and the four-platform smoke tests pass, even if a
+attached once its build and the linux-x64, linux-arm64 and windows-x64 smoke
+tests pass (the macOS arm64 smoke test is advisory), even if a
 desktop packaging job fails or is skipped (that job still fails the run, so
 rerun it to add the missing desktop JAR). GitHub supplies the two source archives automatically.
 Use =--prerelease= when publishing a beta with =gh=. Pushing tags or merging

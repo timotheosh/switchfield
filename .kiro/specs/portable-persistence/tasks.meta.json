@@ -1107,6 +1107,25 @@
         "chatSessionId": "sess_edf04579-8a89-443b-933c-d851663e2c7b",
         "timestamp": 1798916135108
       }
+    ],
+    "16.1 In `.github/workflows/ci.yml` make the macOS smoke leg advisory: `timeout-minutes: 20` on the jvm-smoke job, `continue-on-error` only for the macOS matrix entry, and `release-jvm` requires only the Linux x64, Linux ARM64 and Windows legs to have succeeded (a skipped, cancelled or failed macOS leg must not block it). Reword the CHANGELOG, README and manual platform claims so macOS arm64 is described as smoke-tested in CI when runner capacity allows, and keep the other three platforms as claimed. Do not commit": [
+      {
+        "executionId": "f0f8fe23-fadb-45fe-8d16-26f0759254cd",
+        "chatSessionId": "sess_edf04579-8a89-443b-933c-d851663e2c7b",
+        "timestamp": 1798921077194
+      },
+      {
+        "executionId": "f0f8fe23-fadb-45fe-8d16-26f0759254cd",
+        "chatSessionId": "sess_edf04579-8a89-443b-933c-d851663e2c7b",
+        "timestamp": 1798921128138
+      }
+    ],
+    "16. Follow-up: macOS smoke leg is advisory": [
+      {
+        "executionId": "f0f8fe23-fadb-45fe-8d16-26f0759254cd",
+        "chatSessionId": "sess_edf04579-8a89-443b-933c-d851663e2c7b",
+        "timestamp": 1798921128277
+      }
     ]
   }
 }
