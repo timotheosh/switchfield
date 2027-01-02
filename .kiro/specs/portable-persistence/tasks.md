@@ -140,6 +140,14 @@ Ordering constraint: task 1.2 must be resolved, and any fallback recorded in `de
   - [x] 13.1 Rebuild `target/switchfield-jvm.jar` and run the Linux UI stop, start and resume flow against it, then check what the UI itself reports
     - _Requirements: R1.5_
 
-- [ ] 14. Release 0.2.0-beta.1
-  - [-] 14.1 Prepare the release commit on branch `release-0.2.0-beta.1`: bump `program-version` to `0.2.0-beta.1` (and any other place that hard-codes the version), move the CHANGELOG `Unreleased` section under a `0.2.0-beta.1` heading with the date, and check the release notes text for the GitHub release. Do not commit
+- [x] 14. Release 0.2.0-beta.1
+  - [x] 14.1 Prepare the release commit on branch `release-0.2.0-beta.1`: bump `program-version` to `0.2.0-beta.1` (and any other place that hard-codes the version), move the CHANGELOG `Unreleased` section under a `0.2.0-beta.1` heading with the date, and check the release notes text for the GitHub release. Do not commit
     - _Requirements: R8.3_
+
+- [x] 15. Fix flaky leak test
+  - [x] 15.1 `h2-repeated-open-release-and-failures-leak-nothing` failed once on master CI (`leak_test.clj:113`, threads 18 after against 17 before) and passes locally and on the PR. Find which thread is slow to exit, and make the check robust (wait for the thread set to settle within a bounded timeout, and report the extra thread names on failure) without weakening what it proves: a real leak must still fail. Do not commit
+    - _Requirements: R6.9_
+
+- [x] 16. Follow-up: macOS smoke leg is advisory
+  - [x] 16.1 In `.github/workflows/ci.yml` make the macOS smoke leg advisory: `timeout-minutes: 20` on the jvm-smoke job, `continue-on-error` only for the macOS matrix entry, and `release-jvm` requires only the Linux x64, Linux ARM64 and Windows legs to have succeeded (a skipped, cancelled or failed macOS leg must not block it). Reword the CHANGELOG, README and manual platform claims so macOS arm64 is described as smoke-tested in CI when runner capacity allows, and keep the other three platforms as claimed. Do not commit
+    - _Requirements: R8.2_

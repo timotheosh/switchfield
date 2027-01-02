@@ -161,7 +161,8 @@ that Switchfield connects to must appear in the server certificate; an IP
 address not listed there fails, even with the right root.
 **** Java and platforms
 Switchfield needs Java 21. CI smoke-tests the portable =switchfield-jvm.jar=
-on linux-x64, linux-arm64, windows-x64 and macos-arm64. Other platforms, FreeBSD
+on linux-x64, linux-arm64 and windows-x64 on every build. macOS arm64 is
+smoke-tested when runner capacity allows and is advisory for release. Other platforms, FreeBSD
 among them, are not tested.
 
 **** Legacy state (breaking change)
