@@ -137,8 +137,6 @@
                    [(or java (-> (java.lang.ProcessHandle/current) .info .command (.orElse "java")))
                     "-cp" (absolute-classpath (System/getProperty "java.class.path")
                                              (System/getProperty "user.dir"))
-                    "--add-opens=java.base/java.nio=ALL-UNNAMED"
-                    "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
                     "clojure.main" "-m" "selfdidactic.switchfield"]
                    (child-args args (System/getProperty "user.dir"))
                    ["--pipeline" (name pipeline)]

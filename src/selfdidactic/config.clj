@@ -1,10 +1,9 @@
 (ns selfdidactic.config
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
-            [config.core :as yogthos]
+            [selfdidactic.redact :as redact]
             [toml-clj.core :as toml])
-  (:import [java.io File]
-           [java.net URI URISyntaxException]))
+  (:import [java.io File]))
 
 (def default-resource "switchfield.toml")
 
@@ -18,42 +17,129 @@
   (or (toml/read-string toml-str {:key-fn keyword}) {}))
 
 (defn show-str
-  "Calculate displayable EDN, hiding remote database credentials."
+  "Calculate displayable EDN, hiding `[postgresql]` credentials and any URI
+  user info."
   [config]
-  (pr-str (if (string? (get-in config [:datalevin :uri]))
-            (update-in config [:datalevin :uri]
-                       #(str/replace % #"//[^/]*@" "//<redacted>@"))
-            config)))
+  (pr-str (redact/data config)))
 
-(defn datalevin-problem
-  "Calculate a configuration problem, without including credentials."
+(def ^:private legacy-backends #{"datalevin" "mvstore"})
+(def ^:private storage-backends #{"datahike-h2" "datahike-postgresql"})
+(def ^:private sslmodes #{"disable" "allow" "prefer" "require" "verify-ca" "verify-full"})
+(def ^:private postgresql-keys
+  #{:host :port :database :user :sslmode :sslrootcert :password_command :password_env :password})
+
+(defn- unknown-keys [m allowed] (remove allowed (keys m)))
+
+(defn- nonblank? [v] (and (string? v) (not (str/blank? v))))
+
+(def credential-keys
+  "The `[postgresql]` credential options, in priority order."
+  [:password_command :password_env :password])
+
+(def ^:private user-only-keys
+  "Credential options honored only from the user-level config: a repository's
+  config could otherwise run a command or carry a shared secret."
+  [:password_command :password])
+
+(defn- credential-problem
+  "Calculate the first type problem among the credential keys. Names keys only."
+  [{:keys [password_command password_env password] :as pg}]
+  (cond
+    (and (contains? pg :password_command)
+         (not (and (vector? password_command) (seq password_command)
+                   (every? nonblank? password_command))))
+    "`postgresql.password_command` must be a non-empty array of non-empty strings"
+    (and (contains? pg :password_env) (not (nonblank? password_env)))
+    "`postgresql.password_env` must be a non-empty string"
+    (and (contains? pg :password) (not (string? password)))
+    "`postgresql.password` must be a string"))
+
+(defn sslrootcert-ok?
+  "Calculate whether `v` is a usable `sslrootcert` value: a non-blank string
+  with no URL metacharacters that could add JDBC parameters. Whether the file
+  exists is checked when the store opens."
+  [v]
+  (and (nonblank? v) (not (re-find #"[&?#=%\p{Cntrl}]" v))))
+
+(defn- postgresql-problem
+  "Calculate the first problem in a repository-level `[postgresql]` table.
+  Messages name keys only, never values, so a password cannot leak."
+  [{:keys [host port database user sslmode sslrootcert] :as pg}]
+  (let [unknown (unknown-keys pg postgresql-keys)
+        user-only (filter #(contains? pg %) user-only-keys)]
+    (cond
+      (seq unknown)
+      (str "unknown `postgresql` keys: " (str/join ", " (map name unknown)))
+      (seq user-only)
+      (str "`postgresql." (name (first user-only))
+           "` is honored only from the user-level config ("
+           "~/.config/switchfield/switchfield.toml); a repository config may use only"
+           " `postgresql.password_env`")
+      (not (nonblank? host)) "`postgresql.host` must be a non-empty string"
+      (not (nonblank? database)) "`postgresql.database` must be a non-empty string"
+      (not (nonblank? user)) "`postgresql.user` must be a non-empty string"
+      (and (contains? pg :port) (not (and (integer? port) (<= 1 port 65535))))
+      "`postgresql.port` must be an integer from 1 to 65535"
+      (and (contains? pg :sslmode) (not (contains? sslmodes sslmode)))
+      (str "`postgresql.sslmode` must be one of: " (str/join ", " (sort sslmodes)))
+      (and (contains? pg :sslrootcert) (not (sslrootcert-ok? sslrootcert)))
+      "`postgresql.sslrootcert` must be a non-empty file path without `& ? # = %` or control characters"
+      :else (credential-problem pg))))
+
+(defn user-config-path
+  "Calculate the user-level config path from an environment map and a home
+  directory: $XDG_CONFIG_HOME/switchfield/switchfield.toml, else
+  ~/.config/switchfield/switchfield.toml."
+  [env home]
+  (let [xdg (get env "XDG_CONFIG_HOME")
+        base (if (nonblank? xdg) xdg (str home "/.config"))]
+    (str base "/switchfield/switchfield.toml")))
+
+(defn user-config-problem
+  "Calculate a problem in a user-level config as {:kind :message}, or nil.
+  Only `[postgresql]` credential options are honored there."
   [config]
-  (when (contains? config :datalevin)
-    (let [value (:datalevin config)
-          uri (:uri (when (map? value) value))]
-      (when-not
-        (and (map? value) (string? uri)
-             (try
-               (let [parsed (URI. uri) port (.getPort parsed)]
-                 (and (= "dtlv" (.getScheme parsed))
-                      (not (str/blank? (.getHost parsed)))
-                      (or (= -1 port) (<= 1 port 65535))
-                      (some? (re-matches #"/[^/]+" (or (.getRawPath parsed) "")))
-                      (nil? (.getRawQuery parsed)) (nil? (.getRawFragment parsed))))
-               (catch URISyntaxException _ false)))
-        "`datalevin.uri` must be a dtlv://user:password@host[:port]/database URI"))))
+  (let [pg (:postgresql config)
+        invalid (fn [msg] {:kind :invalid-config :message msg})]
+    (cond
+      (seq (unknown-keys config #{:postgresql}))
+      (invalid "the user-level config may contain only a `[postgresql]` table")
+      (and (contains? config :postgresql) (not (map? pg)))
+      (invalid "`postgresql` must be a table")
+      (seq (unknown-keys pg (set credential-keys)))
+      (invalid (str "the user-level `postgresql` table may contain only: "
+                    (str/join ", " (map name credential-keys))))
+      :else (some-> (credential-problem pg) invalid))))
 
-(defn storage-problem
-  "Calculate errors in local backend selection and conflicting remote storage."
+(defn config-problem
+  "Calculate a storage configuration problem as {:kind :message}, or nil.
+  Legacy backends are :legacy-state-detected errors. Messages carry no credentials."
   [config]
-  (when (contains? config :storage)
-    (let [storage (:storage config)]
-      (cond
-        (not (and (map? storage) (#{"datalevin" "mvstore"} (:backend storage))))
-        "`storage.backend` must be \"datalevin\" or \"mvstore\""
-
-        (and (= "mvstore" (:backend storage)) (contains? config :datalevin))
-        "`storage.backend = mvstore` cannot be combined with a remote `datalevin.uri`"))))
+  (let [storage (:storage config)
+        backend (when (map? storage) (:backend storage))
+        invalid (fn [msg] {:kind :invalid-config :message msg})]
+    (cond
+      (contains? config :datalevin)
+      {:kind :legacy-state-detected
+       :message "legacy `[datalevin]` configuration is no longer supported; remove it from the config, and remove or archive any legacy db/ directory"}
+      (and (contains? config :storage) (not (map? storage)))
+      (invalid "`storage` must be a table")
+      (contains? legacy-backends backend)
+      {:kind :legacy-state-detected
+       :message "legacy storage backend is no longer supported; use datahike-h2 or datahike-postgresql, and remove or archive any legacy db/ directory"}
+      (and (contains? config :storage) (not (contains? storage-backends backend)))
+      (invalid "`storage.backend` must be \"datahike-h2\" or \"datahike-postgresql\"")
+      (seq (unknown-keys storage #{:backend}))
+      (invalid (str "unknown `storage` keys: "
+                    (str/join ", " (map name (unknown-keys storage #{:backend})))))
+      (and (contains? config :postgresql) (not (map? (:postgresql config))))
+      (invalid "`postgresql` must be a table")
+      (and (contains? config :postgresql) (not= "datahike-postgresql" backend))
+      (invalid "a `[postgresql]` table requires `storage.backend = \"datahike-postgresql\"`")
+      (and (= "datahike-postgresql" backend) (not (contains? config :postgresql)))
+      (invalid "`storage.backend = \"datahike-postgresql\"` requires a `[postgresql]` table")
+      (contains? config :postgresql)
+      (some-> (postgresql-problem (:postgresql config)) invalid))))
 
 (defn merge-overrides
   "Calculate a config where CLI overrides win over the file config."
@@ -98,15 +184,6 @@
 (defn- exists? [location]
   (if (instance? File location) (.isFile ^File location) (some? location)))
 
-(defn- read-via-yogthos!
-  "Load an EDN map through yogthos/config. This is the only use of config.core."
-  [config]
-  (let [file (File/createTempFile "switchfield-config-" ".edn")]
-    (try
-      (spit file (pr-str config))
-      (yogthos/read-config-file (str file))
-      (finally (.delete file)))))
-
 (defn load-config!
   "Read the TOML config file (or the default resource when path is nil) as a
   plain map of the file's own keys."
@@ -120,12 +197,36 @@
                            (throw (ex-info (str "invalid TOML: " (.getMessage e))
                                            {:kind :invalid-config :path path}
                                            e))))]
-         (when-let [problem (or (datalevin-problem parsed) (storage-problem parsed))]
-           (throw (ex-info problem {:kind :invalid-config :path path})))
-         (or (read-via-yogthos! parsed) {}))
+         (when-let [{:keys [kind message]} (config-problem parsed)]
+           (throw (ex-info message {:kind kind :path path})))
+         parsed)
 
        required?
        (throw (ex-info "config file not found or not a regular file"
                        {:kind :missing-config :path path}))
 
        :else {}))))
+
+(defn load-user-credentials!
+  "Read the credential options of the user-level config at `path` (default:
+  the XDG location). A missing file yields {}. Returns only the three
+  `[postgresql]` credential keys that are present."
+  ([] (load-user-credentials!
+       (user-config-path (System/getenv) (System/getProperty "user.home"))))
+  ([path]
+   (let [file (io/file path)]
+     (if-not (.isFile file)
+       {}
+       (let [parsed (try (toml->edn (slurp file))
+                         (catch Exception _
+                           (throw (ex-info "invalid TOML in user-level config"
+                                           {:kind :invalid-config}))))]
+         (when-let [{:keys [kind message]} (user-config-problem parsed)]
+           (throw (ex-info message {:kind kind})))
+         (select-keys (:postgresql parsed) credential-keys))))))
+
+(defn effective-credentials
+  "Calculate the credential options in force: the user-level options, plus the
+  repository's `password_env` when the user-level config does not set one."
+  [repo-postgresql user-credentials]
+  (merge (select-keys repo-postgresql [:password_env]) user-credentials))

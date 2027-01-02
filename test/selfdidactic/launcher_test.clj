@@ -47,8 +47,7 @@
         (io/make-parents file)
         (spit file "not valid Java")))
     (let [result (harness/start
-                  [java "--add-opens=java.base/java.nio=ALL-UNNAMED"
-                   "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
+                  [java
                    (str "-Xlog:class+load=info:file=" classes)
                    "-cp" classpath "clojure.main" "-m" "selfdidactic.switchfield" "--version"]
                   root {:env {"DISPLAY" "" "WAYLAND_DISPLAY" ""} :timeout-ms 60000})]
@@ -56,3 +55,20 @@
       (is (= (str "switchfield " version/program-version) (str/trim (:out result))))
       (is (not (.exists (io/file root "target/java-classes"))))
       (is (not (str/includes? (slurp classes) "javafx."))))))
+
+(defn- launcher-call [method & args]
+  (let [cls (launcher/launcher-class!)
+        m (first (filter #(= method (.getName %)) (.getDeclaredMethods cls)))]
+    (.setAccessible m true)
+    (.invoke m nil (object-array args))))
+
+(deftest no-arguments-choose-headless-only-without-the-desktop-launcher
+  (is (= ["--headless"] (vec (launcher-call "effectiveArgs" (make-array String 0) false))))
+  (is (= [] (vec (launcher-call "effectiveArgs" (make-array String 0) true))))
+  (is (= ["--version"] (vec (launcher-call "effectiveArgs" (into-array String ["--version"]) false))))
+  (is (= ["--version"] (vec (launcher-call "effectiveArgs" (into-array String ["--version"]) true)))))
+
+(deftest desktop-launcher-class-is-detected-only-when-present
+  ;; Desktop builds keep opening the desktop UI; base (portable) classpaths lack DesktopStartup.
+  (is (= (some? (io/resource "selfdidactic/DesktopStartup.class"))
+         (launcher-call "desktopAvailable"))))

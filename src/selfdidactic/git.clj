@@ -28,10 +28,17 @@
              :when (not= (k before) (k after))]
          {:violation :git-tamper :what k})))
 
+(defn git-argv
+  "Calculate the argv for every git process the orchestrator starts. Signing
+  is forced off with `-c` ahead of the subcommand (no config is modified), so
+  an unattended service never waits on a pinentry or fails on a missing key."
+  [args]
+  (into ["git" "-c" "commit.gpgsign=false" "-c" "tag.gpgsign=false"] args))
+
 (defn- git!
   "Run git in dir with optional env and stdin; return stdout or throw."
   [dir {:keys [env stdin]} & args]
-  (let [{:keys [process out err]} (harness/start (into ["git"] args) dir
+  (let [{:keys [process out err]} (harness/start (git-argv args) dir
                                                   {:env env :stdin stdin})]
     (if (= :ok process)
       out
@@ -45,7 +52,7 @@
 (defn- git-line-or-nil
   "Like git-line, but nil when git exits non-zero (e.g. no commits, detached)."
   [dir & args]
-  (let [{:keys [process out]} (harness/start (into ["git"] args) dir)]
+  (let [{:keys [process out]} (harness/start (git-argv args) dir)]
     (when (= :ok process) (str/trim out))))
 
 (defn toplevel
@@ -76,21 +83,32 @@
   "Pathspecs a snapshot never includes: run worktrees, the reserved
   orchestrator state directory (`db/`), which must never be rolled back under
   an open memory-mapped database, and `logs/`, which the runner writes itself.
-  `add -f` ignores .gitignore, so they are removed from the temporary index
-  instead."
+  `add -f` ignores .gitignore, so they are excluded by pathspec instead."
   [".switchfield/worktrees" ":(glob).switchfield/*/db/**"
    ":(glob).switchfield/*/logs/**"])
 
+(defn- exclude
+  "The exclude form of pathspec `spec`, keeping any other magic."
+  [spec]
+  (if-let [[_ magic path] (re-matches #":\((.*)\)(.*)" spec)]
+    (str ":(exclude," magic ")" path)
+    (str ":(exclude)" spec)))
+
 (defn- tree-of
   "The tree of the files selected by `adds` (a seq of `git add` argument
-  vectors) less the `removes` pathspecs, built in a temporary index in dir so
-  the real index is untouched."
+  vectors, each ending in pathspecs) less the `removes` pathspecs, built in a
+  temporary index in dir so the real index is untouched. A forced add excludes
+  `removes` itself, so git never reads an ignored store that is being written
+  or compacted (it would fail as unstable data). Git rejects excludes naming
+  ignored paths in an unforced add, so those rely on the `rm` alone."
   [dir adds removes]
   (let [index (File/createTempFile "switchfield-index-" ".tmp")]
     (.delete index)
     (try
       (let [opts {:env {"GIT_INDEX_FILE" (str index)}}]
-        (doseq [args adds] (apply git! dir opts "add" args))
+        (doseq [args adds]
+          (apply git! dir opts "add"
+                 (cond-> args (= "-f" (first args)) (concat (map exclude removes)))))
         (when (seq adds)
           (apply git! dir opts "rm" "-r" "-f" "--cached" "-q" "--ignore-unmatch" "--" removes))
         (str/trim (git! dir opts "write-tree")))

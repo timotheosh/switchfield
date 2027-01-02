@@ -1,0 +1,10 @@
+== /home/thawes/.m2/repository/at/yawk/lz4/lz4-java/1.15.0/lz4-java-1.15.0.jar
+net/jpountz/util/darwin/aarch64/liblz4-java.dylib
+net/jpountz/util/darwin/x86_64/liblz4-java.dylib
+net/jpountz/util/linux/aarch64/liblz4-java.so
+net/jpountz/util/linux/amd64/liblz4-java.so
+net/jpountz/util/linux/i386/liblz4-java.so
+net/jpountz/util/linux/ppc64le/liblz4-java.so
+net/jpountz/util/linux/riscv64/liblz4-java.so
+net/jpountz/util/linux/s390x/liblz4-java.so
+net/jpountz/util/windows/amd64/liblz4-java.dll

@@ -4,6 +4,7 @@
             [selfdidactic.cli :as sut]
             [selfdidactic.config :as config]
             [selfdidactic.git :as git]
+            [selfdidactic.harness :as harness]
             [selfdidactic.ui.server :as server]
             [selfdidactic.version :as version])
   (:import [java.io StringWriter]
@@ -461,3 +462,42 @@
   (testing "a run that did not record its base prints only the worktree"
     (is (= "worktree: /r/wt"
            (:stdout (sut/outcome->response {:status :success :worktree {:path "/r/wt" :run-id "r1"}}))))))
+
+(defn- harness-sees-dummy-pw? []
+  (str/includes? (:out (harness/start ["sh" "-c" "echo \"[$SWITCHFIELD_TEST_DUMMY_PW]\""] "/tmp"
+                                      {:env {"SWITCHFIELD_TEST_DUMMY_PW" "dummy"}}))
+                 "dummy"))
+
+(deftest startup-withholds-configured-password-env
+  (let [pg {:storage {:backend "datahike-postgresql"}
+            :postgresql {:password_env "SWITCHFIELD_TEST_DUMMY_PW"}}]
+    (try
+      (sut/withhold-password-env! pg {})
+      (is (not (harness-sees-dummy-pw?)))
+      (sut/withhold-password-env! {:storage {:backend "datahike-h2"}} {})
+      (is (harness-sees-dummy-pw?) "a non-PostgreSQL config clears the withheld variable")
+      (sut/withhold-password-env! pg {:password_env "OTHER_VAR"})
+      (is (harness-sees-dummy-pw?) "the user-level password_env takes precedence")
+      (finally (harness/withhold-env! nil)))))
+
+(deftest legacy-state-exits-with-its-own-code-and-a_clean-message
+  (testing "legacy config"
+    (let [f (temp-spec ".toml" "[datalevin]\nuri = \"dtlv://runner:s3cret@h/db\"\n")
+          {:keys [exit-code stderr]} (run-cli ["-c" (str f) "--pipeline" "dev"])]
+      (is (= sut/exit-legacy-state exit-code))
+      (is (str/includes? stderr "no longer supported"))
+      (is (not (str/includes? stderr "s3cret")))))
+  (testing "legacy db/ directory found at run startup"
+    (let [dir (str (Files/createTempDirectory "switchfield-cli-legacy-" (make-array FileAttribute 0)))]
+      (.mkdirs (java.io.File. dir "db"))
+      (spit (java.io.File. dir "db/data.mdb") "d")
+      (with-redefs [git/toplevel (constantly dir) git/branch (constantly "main")
+                    selfdidactic.pipeline/timetable-dir (constantly dir)
+                    selfdidactic.pipeline/timetable-dirs (constantly [dir])
+                    selfdidactic.timetable/load-dirs (constantly {})
+                    sut/load-specification! (constantly {:path "s.md" :contents ""})
+                    selfdidactic.runner/run-pipeline! (fn [ctx] (selfdidactic.state/check-legacy! (:dir ctx)))]
+        (let [{:keys [exit-code stderr]} (sut/execute-command! {:kind :run-pipeline :config {:spec "s.md"}
+                                                                :pipeline-name :dev})]
+          (is (= sut/exit-legacy-state exit-code))
+          (is (str/includes? stderr "Remove or archive")))))))

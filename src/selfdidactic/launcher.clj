@@ -14,10 +14,13 @@
 (defn launcher-class!
   "Source launches compile only when necessary. No Clojure application namespaces load here."
   []
-  (let [sources (mapv io/file ["src-java/selfdidactic/Launcher.java" "src-java/selfdidactic/DesktopStartup.java"])
+  (let [loader (DynamicClassLoader. (RT/baseLoader))
+        ;; Without JavaFX (base deps), build only Launcher: it then treats no arguments as --headless.
+        names (if (.getResource loader "javafx/application/Platform.class")
+                ["Launcher" "DesktopStartup"] ["Launcher"])
+        sources (mapv #(io/file (str "src-java/selfdidactic/" % ".java")) names)
         output (io/file "target/java-classes")
-        classes (mapv #(io/file output (str "selfdidactic/" % ".class")) ["Launcher" "DesktopStartup"])
-        loader (DynamicClassLoader. (RT/baseLoader))
+        classes (mapv #(io/file output (str "selfdidactic/" % ".class")) names)
         existing (.getResource loader "selfdidactic/Launcher.class")
         local-class? (and existing (= "file" (.getProtocol existing))
                           (= (.getCanonicalFile (first classes))

@@ -4,8 +4,10 @@
             [clojure.tools.cli :as cli]
             [selfdidactic.config :as config]
             [selfdidactic.git :as git]
+            [selfdidactic.harness :as harness]
             [selfdidactic.pipeline :as pipeline]
             [selfdidactic.progress :as progress]
+            [selfdidactic.redact :as redact]
             [selfdidactic.startup :as startup]
             [selfdidactic.runner :as runner]
             [selfdidactic.timetable :as timetable]
@@ -41,6 +43,14 @@
   redirect's :max was spent."
   5)
 
+(def exit-ownership-lost
+  "Another runner took over this scope, or this run's lock or database
+  session was lost. Its agents were stopped and nothing more was published."
+  6)
+(def exit-legacy-state
+  "Nothing was run: legacy Datalevin or MVStore state or configuration was
+  found. The operator removes or archives it; switchfield never touches it."
+  7)
 (def exit-stopped
   "The run was stopped on request, as the shell reports Ctrl+C."
   130)
@@ -257,12 +267,14 @@
   [path source message]
   {:exit-code exit-problem
    :stderr (str "Error: unable to read specification '" path
-                "' (from " source "): " message)})
+                "' (from " source "): " (redact/text message))})
 
+(defn- legacy-state? [exception]
+  (= :legacy-state-detected (:kind (ex-data exception))))
 (defn- error-response
-  [message]
-  {:exit-code exit-problem
-   :stderr (str "Error: " message)})
+  [message & [exit-code]]
+  {:exit-code (or exit-code exit-problem)
+   :stderr (str "Error: " (redact/text message))})
 
 (defn- show-response
   [config]
@@ -308,6 +320,8 @@
                                                        (str "\nsquash: ")))))
       :stopped {:exit-code exit-stopped
                 :stderr "Run stopped; run the pipeline again to resume."}
+      :ownership-lost {:exit-code exit-ownership-lost
+                       :stderr "Error: this run lost ownership of its scope (another runner took over); its agents were stopped and nothing more was saved. Run the pipeline again to resume."}
       :problems {:exit-code exit-problem
                  :stderr (str "Error: cannot run pipeline:\n"
                               (str/join "\n" (map problem-line problems)))}
@@ -365,7 +379,8 @@
     (catch clojure.lang.ExceptionInfo exception
       (error-response (str (.getMessage exception)
                            (when-let [ps (:problems (ex-data exception))]
-                             (str "\n" (str/join "\n" (map problem-line ps)))))))
+                             (str "\n" (str/join "\n" (map problem-line ps)))))
+                      (when (legacy-state? exception) exit-legacy-state)))
     (catch IOException exception
       (error-response (.getMessage exception)))))
 
@@ -431,7 +446,7 @@
               :stdout (str program-name " " version/program-version)}
     :usage-error (usage-error-response command)
     :missing-keys (error-response message)
-    :config-error (error-response message)
+    :config-error (error-response message (:exit-code command))
     :show (show-response config)
     :validate (validate-response! command)
     :generate-agents (generate-agents-response! command)
@@ -456,16 +471,26 @@
       (println (timestamped stderr (java.time.LocalTime/now)))
       (flush))))
 
+(defn withhold-password-env!
+  "Action: keep the configured `password_env` variable out of the environment
+  of harness-started commands (nil clears it). Only a PostgreSQL config has one."
+  [config user-credentials]
+  (harness/withhold-env!
+   (when (= "datahike-postgresql" (get-in config [:storage :backend]))
+     (:password_env (config/effective-credentials (:postgresql config) user-credentials)))))
 (defn- resolve-configured!
   "Load the file config for a :run command, then resolve it."
   [{:keys [config-path] :as command}]
   (try
-    (resolve-command command (config/load-config! config-path))
+    (let [loaded (config/load-config! config-path)]
+      (withhold-password-env! loaded (config/load-user-credentials!))
+      (resolve-command command loaded))
     (catch clojure.lang.ExceptionInfo exception
-      {:kind :config-error
-       :message (str "unable to load config "
-                     (config/source-label config-path config/default-resource)
-                     ": " (.getMessage exception))})))
+      (cond-> {:kind :config-error
+               :message (str "unable to load config "
+                             (config/source-label config-path config/default-resource)
+                             ": " (.getMessage exception))}
+        (legacy-state? exception) (assoc :exit-code exit-legacy-state)))))
 
 (defn run-cli!
   "Run the CLI without terminating the JVM, returning its exit code."

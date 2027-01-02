@@ -37,88 +37,174 @@ Help takes precedence over every other option (even with an unreadable
   readable, then prints the configuration. Errors name the path and where it
   came from.
 
-*** Local execution state
+*** Execution state
 :PROPERTIES:
 :CUSTOM_ID: local-execution-state
 :END:
-Datalevin remains the default local backend. To select H2 MVStore, add this
-section to the TOML file passed with =--config=:
+Execution state is kept with Datahike. Git owns the work products; the state
+database owns the checkpoints. Logs, locks and worktrees always stay on the
+local disk. Two backends exist, chosen by =storage.backend=. Switchfield never
+falls back from one to the other; a branch that has adopted a backend refuses a
+different one until its =db/= directory is archived or removed.
 
-#+begin_src toml
-[storage]
-backend = "mvstore"
-#+end_src
-
-This applies to CLI runs and to child runs launched by the browser or desktop
-UI using that config file. Remove the section, or set =backend = "datalevin"=,
-to select the default. Unknown backend names are errors. Do not combine
-=backend = "mvstore"= with a remote =datalevin.uri=.
-
-Both local backends keep execution state under =.switchfield/<branch>/db/=.
-MVStore uses =state.mv.db= and retains Datalevin's Datalog queries and transaction
-preparation without loading application native libraries. Stage/cursor commits,
-interval input, feedback, history and resume behavior are shared between backends.
-JavaFX, Git and pipeline commands have their own platform requirements.
-
-Existing history is not converted automatically. Switchfield rejects opening an
-MVStore database as Datalevin, or a Datalevin database as MVStore. To start fresh
-with another backend, stop every run using that branch and move its =db/=
-directory to a backup location first. That starts a new history; unfinished runs
-in the backup cannot be resumed with the other backend. Restore the directory
-and its matching backend to use that history again.
-
-MVStore currently serializes the complete state snapshot per transaction and
-queries datoms as a collection. It is suitable for trying JVM-only persistence,
-but large run histories need performance evaluation. It is not a general-purpose
-replacement for Datalevin's native database APIs. Local MVStore actions are
-serialized within the process; a concurrent process opening the same file fails
-on its file lock instead of silently falling back to another backend.
-
-*** Remote execution state
-:PROPERTIES:
-:CUSTOM_ID: remote-execution-state
-:END:
-Local Datalevin storage in =.switchfield/<branch>/db/= remains the default.
-To keep execution state on a Datalevin server, add its database URI to your
-TOML configuration:
-
-#+begin_src toml
-spec = "/path/to/specification.md"
-plugin = "opencode"
-
-[datalevin]
-uri = "dtlv://runner:password@db-host:8898/switchfield"
-#+end_src
-
+Embedded H2 (the default, no server, no native libraries). The database is under
+=.switchfield/<branch>/db/datahike/=, next to a small =binding.edn= that records
+the backend and store id, never a secret. Configuration:
 #+begin_example
-$ java -jar switchfield.jar --config remote.toml --pipeline development
-$ java -jar switchfield.jar --config remote.toml --headless
+[storage]
+backend = "datahike-h2"
 #+end_example
 
-The headless UI passes the config file to each child run. URL-encode reserved
-characters in the username and password. The database account must be able to
-open the database, install its schema and transact. Keep the config file
-private; displayed configuration redacts URI credentials. Use a trusted
-network or an SSH tunnel for Datalevin traffic.
+PostgreSQL, when several checkouts or machines should share one server. Each
+scope (host name plus the branch's state directory) gets its own table,
+=sf_<32 hex digits>=, so checkouts do not see each other:
+#+begin_example
+[storage]
+backend = "datahike-postgresql"
 
-Remote history is scoped by hostname and the canonical branch-state directory.
-Different checkouts, branches and machines can use the same database without
-resuming one another's runs. Renaming the host or moving the checkout changes
-that scope. Locks, Git worktrees, step logs and the UI's run records stay local;
-remote storage does not move a running pipeline between machines.
+[postgresql]
+host = "db.example.com"
+port = 5432
+database = "switchfield"
+user = "switchfield"
+sslmode = "verify-full"          # the default
+sslrootcert = "/etc/ssl/my-ca.crt"   # optional: PEM file of the CA that signed the server certificate
+password_env = "SWITCHFIELD_DB_PASSWORD"
+#+end_example
+A =[postgresql]= table is an error with the H2 backend, and the PostgreSQL
+backend requires it. Invalid or incomplete configuration fails before anything
+runs; it never falls back to local storage. Switchfield does not create or drop
+databases and needs no superuser.
 
-Switchfield does not copy existing local history to the server. Remove the
-=datalevin= section to select local storage again. Remote errors stop the run
-without switching stores; a disconnected transaction may already have committed,
-so the next invocation reads saved state before deciding what to resume.
+**** Credentials
+The password comes from one of three =[postgresql]= options:
+- =password_command=, an argument array run without a shell, for example
+  =["pass", "show", "switchfield/postgresql"]=. Standard output, minus one
+  trailing newline, is the password. It fails on a non-zero exit, a timeout
+  (10 s) or empty output, and its error output is discarded.
+- =password_env=, the name of an environment variable.
+- =password=, plaintext.
+The password is read only when a store is opened. If several options are set,
+the order is command, then environment variable, then plaintext, and a warning
+names the options present (never their values). A source that is selected and
+fails is an error; Switchfield does not fall through to a weaker one. Passwords
+never appear in =--validate= output, logs or the UI.
 
-Use a server compatible with Switchfield's Datalevin 1.2.11 client.
-The server still requires Datalevin's native libraries. Remote clients use
-uncompressed connections and include a compatibility fix for Datalevin 1.2.11's
-unconditional Zstd validation, allowing CLI/headless operation without loading
-Datalevin or Zstd native libraries. JavaFX desktop support remains separate;
-the released JARs are still packaged for their listed platforms.
+Trust boundary: =password_command= and =password= are honored only from the
+user-level config, =$XDG_CONFIG_HOME/switchfield/switchfield.toml= or, when that
+is unset, =~/.config/switchfield/switchfield.toml=. That file holds only a
+=[postgresql]= table with these credential keys:
+#+begin_example
+[postgresql]
+password_command = ["pass", "show", "switchfield/postgresql"]
+#+end_example
+A =switchfield.toml= in a repository may use only =password_env=. One that
+contains =password_command= or =password= is rejected, and the error names the
+key. A command named by a cloned repository would run arbitrary code as you, and
+a plaintext password in a repository file puts a secret in something that gets
+committed and shared. Plaintext in the user-level file is allowed but
+discouraged; keep that file readable only by you.
 
+**** Credential isolation limits
+Switchfield removes the variable named by =password_env= from the environment
+of harness-started commands and agents. This only prevents accidental
+inheritance; it is not isolation. An agent running under the same OS account can
+still read the user-level config file, run the configured =password_command=
+itself, read =/proc/<pid>/environ= of the Switchfield process on Linux, or
+connect to the database with whatever it finds.
+
+- Use a least-privilege database account: no superuser, and rights only on its
+  own schema (see Database permissions).
+- Keep the password out of files an agent can read. Prefer =password_command=
+  backed by a secret store over plaintext, and keep the user-level config file
+  at mode 0600 and outside any repository.
+- Run untrusted agents under a separate OS account or in a sandbox (container,
+  VM or dedicated user).
+
+The embedded H2 store has no credentials, but it lives in the repository's
+=.switchfield= directory, which agents can read.
+
+**** Database permissions
+Use a pre-provisioned database and a least-privilege account that owns nothing
+else. The account needs to connect, and =CREATE= on the schema where its tables
+go (the first schema in its =search_path=, usually =public=; PostgreSQL 15 and
+later no longer grant =CREATE= on =public= to everyone). It then owns its
+=sf_<hex>= tables and needs no other rights. Example, run by an administrator:
+#+begin_example
+CREATE ROLE switchfield LOGIN;       -- set the password separately
+GRANT CONNECT ON DATABASE switchfield TO switchfield;
+GRANT CREATE ON SCHEMA public TO switchfield;
+#+end_example
+Switchfield reads a missing table as "no runs yet" and creates it on the first
+run. An unreachable server, a TLS failure or a rejected login is an error, never
+"no state".
+
+**** TLS
+=sslmode= is one of =disable=, =allow=, =prefer=, =require=, =verify-ca= and
+=verify-full=. The default is =verify-full=: encrypted, with the certificate and
+host name checked. Weaker values are for development only. The setting is
+passed in the JDBC URL (=ssl=true&sslmode=...=), because the JDBC store layer
+ignores separate TLS options. The optional =sslrootcert= is the path of a PEM file holding the root
+certificate that signed the server certificate. It suits a private CA, and it
+is not a secret, so the repository-level config may set it. It must be a
+non-empty path to an existing, readable regular file, and must not contain
+the characters ~& ? # = %~ or control characters. Switchfield passes it to the
+driver as =sslrootcert=<url-encoded path>= in the JDBC URL. A bad or missing
+file is an =invalid-config= error that names the key, not the path.
+
+Without =sslrootcert=, the PostgreSQL JDBC driver looks for
+=~/.postgresql/root.crt=, and =verify-ca= and =verify-full= fail for every
+host if that file is absent. The driver version shipped here (pgjdbc 42.7.15)
+does not support =sslrootcert=system=, so a server certificate from a public CA
+also needs =sslrootcert= (or that file). With =verify-full=, the host name
+that Switchfield connects to must appear in the server certificate; an IP
+address not listed there fails, even with the right root.
+**** Java and platforms
+Switchfield needs Java 21. CI smoke-tests the portable =switchfield-jvm.jar=
+on linux-x64, linux-arm64, windows-x64 and macos-arm64. Other platforms, FreeBSD
+among them, are not tested.
+
+**** Legacy state (breaking change)
+Datalevin and MVStore state from earlier versions is not read and not migrated.
+A =[datalevin]= table or a =datalevin=/=mvstore= backend in the TOML file, or
+legacy files in a branch's =db/=, stop Switchfield with =:legacy-state-detected=
+and exit code 7, on either backend. Nothing is deleted, moved or changed.
+Unfinished runs in old state do not resume. Archive or remove the old =db/=
+directory to start a new history; see the [[file:../CHANGELOG.org][changelog]] for the commands.
+
+**** Ownership
+Each run holds a local run lock for its whole duration, on every backend.
+PostgreSQL adds a session lock on the scope, and every publish carries an
+ownership epoch, so a runner that has been displaced cannot overwrite the
+newer owner's state. When ownership is lost the run stops dispatching, kills its
+agents and exits with code 6; it does not take a new lock on its own. A second
+run on the same scope fails before dispatching anything, and =--force-unlock=
+clears only a lock whose process is provably dead on this host.
+
+**** Backup and recovery
+H2: stop the run, or make sure none is active, then copy
+=.switchfield/<branch>/db/= (the =datahike/= directory and =binding.edn=). The
+copy is consistent only when nothing is writing. Restore by putting the
+directory back while no run is active.
+
+PostgreSQL: dump the scope's table with =pg_dump --table=sf_<hex> switchfield=
+and restore it with =psql= into the same database. The table name is derived
+from the scope, so it is not in =binding.edn=; list candidates with =\dt sf_*=
+(one per checkout) and tell them apart by which one changes during a run. Also
+keep =.switchfield/<branch>/db/binding.edn=, which records the backend.
+
+After a restore, running the pipeline again resumes the unfinished run from the
+last committed stage. Git rolls the work dir back to that stage's tree; a stage
+committed after the backup is simply run again.
+
+**** Storage collection
+Every publish leaves superseded index nodes behind, so the state would grow
+without bound. Switchfield collects them itself: after every 200 publishes and
+after each run finishes, while it holds the run lock (=state/maintain!=). The
+current state is kept. No manual maintenance is needed, and a failed collection
+is logged and retried, never failing the run. On H2 every commit is synced to
+disk before it is acknowledged (=WRITE_DELAY=0=), so a killed process loses no
+acknowledged commit.
 ** Timetable
 :PROPERTIES:
 :CUSTOM_ID: timetable
@@ -148,7 +234,7 @@ they are merged on top of the shared ones (same rules as below), so a branch
 overrides only the keys it names. Prompt and skill paths are looked up in the
 branch directory first, then in =.switchfield/=. =selfdidactic.timetable/load-dirs=
 does the layered load. The branch directory also holds that branch's run state
-(=lock=, =runs/=, =logs/=, =db/=, the Datalevin database of execution state), and is created on the first run if it does not exist.
+(=lock=, =runs/=, =logs/=, =db/=, the database of execution state), and is created on the first run if it does not exist.
 
 *** Merging
 Fragments are merged recursively. When both values are maps they merge;
@@ -288,7 +374,7 @@ allowance. If any reporting reviewer has exhausted its allowance, the run
 stops with exit 5 and keeps all results. If a member fails, the run stops
 without redirecting from a partial review.
 
-Findings wait for their target step in Datalevin. Before launching a step,
+Findings wait for their target step in the state database. Before launching a step,
 the runner opens an execution interval and attaches all its pending findings
 in one transaction. An interval succeeds when its execution completes and
 its result is saved, including a review that reports issues. Success
@@ -402,9 +488,9 @@ Note that a normal run still refreshes its own profile before each launch.
 :PROPERTIES:
 :CUSTOM_ID: resuming-and-restarting-a-run
 :END:
-Datalevin owns execution state; git owns the work products. By default, each branch keeps
-a Datalevin database in =.switchfield/<branch>/db/= (or its own scope in the
-configured remote database) with every run, the stages
+The state database owns execution state; git owns the work products. By default, each branch keeps
+an H2 database in =.switchfield/<branch>/db/= (or its own scope in the
+configured PostgreSQL database) with every run, the stages
 it completed, a fingerprint of what each stage depended on, and the git tree
 each stage left behind. A stage's completion and the run's position are
 committed in one transaction, so a crash never leaves them disagreeing.
@@ -437,7 +523,7 @@ stay in the reflog for a while), every uncommitted and untracked change there is
 deleted, including the work of stages that had already completed, and every
 stage (and agent) runs again. Commit or copy
 anything you want to keep first; with =--no-worktree= that working tree is
-your project root. Execution history in Datalevin and the run records are kept
+your project root. Execution history in the state database and the run records are kept
 (the old run is marked superseded); the main checkout is not touched in
 worktree mode. Without an unfinished run it does nothing special.
 #+end_warning
@@ -455,7 +541,11 @@ your checkout:
   are read and written by the orchestrator only.
 - After each stage that changed files, the runner commits those changes on the
   run's branch, unsigned (=--no-gpg-sign --no-verify=), so a later stage can
-  never lose them; agents still may not commit. Nothing is removed. When the
+  never lose them; agents still may not commit. Every git process Switchfield
+  starts runs with =-c commit.gpgsign=false -c tag.gpgsign=false=, whatever
+  your user or repository config says, so an unattended service never waits on
+  a pinentry or fails on a missing key; no git config is modified. (Commands
+  that agents or harness checks run themselves are not affected.) Nothing is removed. When the
   run succeeds it prints =worktree: <path>= and a =squash:= line, a command that
   combines the stage commits into one signed commit
   (=git -C <path> reset --soft <base> && git -C <path> commit -S …=); the UI
@@ -726,8 +816,7 @@ flagged and does not disable editing; clear it with =--force-unlock=.
 :CUSTOM_ID: configuration
 :END:
 The =selfdidactic.config= module loads a TOML file, converts it to an EDN
-map, and reads it through [[https://github.com/yogthos/config][yogthos/config]]. Only keys from the TOML file are
-used; environment variables and system properties do not affect values.
+map. Only keys from the TOML file are used; environment variables and system properties do not affect values.
 Command-line options override the file: =--spec= replaces =spec=.
 
 =resources/switchfield.toml=:

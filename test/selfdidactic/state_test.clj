@@ -4,10 +4,11 @@
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
-(def ^:dynamic *backend* "datalevin")
+(def ^:dynamic *backend* "datahike-h2")
+(def ^:dynamic *postgresql* nil)
 
 (defn- temp-dir []
-  (sut/local-store *backend*
+  (sut/configured-store {:storage {:backend *backend*} :postgresql *postgresql*}
                    (str (Files/createTempDirectory "switchfield-state-" (make-array FileAttribute 0)))))
 
 (def ^:private start {:g 0 :redirects {} :context {}})
@@ -85,3 +86,59 @@
       (sut/restore-feedback! dir eid first-input)
       (is (= first-input (sut/pending-findings dir eid)))
       (is (= 4 (count (:intervals (sut/unfinished-run dir))))))))
+
+;; --- Legacy state detection (R7, task 6.2) --------------------------------------
+(defn- tree-hashes
+  "Calculate {relative-path sha256} for every regular file under `dir`."
+  [dir]
+  (let [root (java.io.File. (str dir))]
+    (into (sorted-map)
+          (for [^java.io.File f (file-seq root) :when (.isFile f)]
+            [(str (.relativize (.toPath root) (.toPath f)))
+             (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256")
+                                                      (java.nio.file.Files/readAllBytes (.toPath f)))))]))))
+(defn- write! [dir rel content]
+  (let [f (java.io.File. (str dir) rel)]
+    (.mkdirs (.getParentFile f))
+    (spit f content)))
+(defn- legacy-kind [f]
+  (:kind (ex-data (try (f) nil (catch clojure.lang.ExceptionInfo e e)))))
+(def ^:private legacy-layouts
+  {"datalevin"        {"db/data.mdb" "d" "db/lock.mdb" "l"}
+   "mvstore"          {"db/state.mv.db" "m"}
+   "unbound unknown"  {"db/stuff" "x"}
+   "bound and legacy" {"db/binding.edn" "{}" "db/data.mdb" "d"}})
+
+(deftest legacy-db-contents-are-refused-and-left-byte-identical
+  (doseq [[label files] legacy-layouts
+          backend [{:storage {:backend "datahike-h2"}}
+                   {:storage {:backend "datahike-postgresql"}
+                    :postgresql {:host "127.0.0.1" :port 1 :database "d" :user "u" :password "s3cret-pw"}}]]
+    (let [dir (str (Files/createTempDirectory "switchfield-legacy-" (make-array FileAttribute 0)))
+          store (sut/configured-store backend dir)]
+      (doseq [[rel c] files] (write! dir rel c))
+      (let [before (tree-hashes dir)]
+        (doseq [[n f] {"runs" #(sut/runs store)
+                       "unfinished-run" #(sut/unfinished-run store)
+                       "begin-run!" #(begin! store)
+                       "acquire-epoch!" #(sut/acquire-epoch! store)}]
+          (is (= :legacy-state-detected (legacy-kind f)) (str label " " n)))
+        (let [e (try (sut/runs store) (catch clojure.lang.ExceptionInfo e e))]
+          (is (clojure.string/includes? (ex-message e) (str dir "/db")) "names the path")
+          (is (clojure.string/includes? (ex-message e) "archive"))
+          (is (not (clojure.string/includes? (str (ex-message e) (pr-str (ex-data e))) "s3cret-pw"))))
+        (is (= before (tree-hashes dir)) (str label ": source byte-identical, nothing added"))))))
+
+(deftest current-layout-and-never-run-branches-are-not-legacy
+  (let [dir (str (Files/createTempDirectory "switchfield-legacy-" (make-array FileAttribute 0)))]
+    (is (= [] (sut/legacy-entries dir)) "no db/")
+    (is (not (.exists (java.io.File. dir "db"))))
+    (write! dir "db/binding.edn" "{}")
+    (write! dir "db/datahike/state.mv.db" "h2")
+    (is (= [] (sut/legacy-entries dir)))
+    (is (nil? (sut/check-legacy! dir)))))
+
+(deftest legacy-entries-are-listed-sorted
+  (let [dir (str (Files/createTempDirectory "switchfield-legacy-" (make-array FileAttribute 0)))]
+    (write! dir "db/lock.mdb" "l") (write! dir "db/data.mdb" "d")
+    (is (= ["data.mdb" "lock.mdb"] (sut/legacy-entries dir)))))

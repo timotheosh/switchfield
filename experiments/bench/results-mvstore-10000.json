@@ -1,0 +1,85 @@
+{
+ "status": "STOPPED: TIMEOUT after 1500s while running: java -Xmx1g -XX:MaxDirectMemorySize=256m -XX:+ExitOnOutOfMemoryError ... child.clj populate mvstore /tmp/sf-bench-mvstore-10000-sm7kozg8 10000",
+ "xmx": "1g",
+ "results": [],
+ "stalled-progress": [
+  {
+   "i": 500,
+   "window-mean-open-ms": 27.410392063999986,
+   "window-mean-complete-ms": 29.933445024000008,
+   "storage-bytes": 225206272
+  },
+  {
+   "i": 1000,
+   "window-mean-open-ms": 45.99333274800003,
+   "window-mean-complete-ms": 54.32047735200005,
+   "storage-bytes": 615309312
+  },
+  {
+   "i": 1500,
+   "window-mean-open-ms": 65.81556493,
+   "window-mean-complete-ms": 73.02158020400002,
+   "storage-bytes": 1174523904
+  },
+  {
+   "i": 2000,
+   "window-mean-open-ms": 92.14409105400004,
+   "window-mean-complete-ms": 96.10669513400003,
+   "storage-bytes": 1204133888
+  },
+  {
+   "i": 2500,
+   "window-mean-open-ms": 73.67855857399991,
+   "window-mean-complete-ms": 82.32530143600005,
+   "storage-bytes": 2236964864
+  },
+  {
+   "i": 3000,
+   "window-mean-open-ms": 86.753889324,
+   "window-mean-complete-ms": 97.26723238999996,
+   "storage-bytes": 2244149248
+  },
+  {
+   "i": 3500,
+   "window-mean-open-ms": 96.50176638999984,
+   "window-mean-complete-ms": 107.118259956,
+   "storage-bytes": 3138146304
+  },
+  {
+   "i": 4000,
+   "window-mean-open-ms": 92.79919395199991,
+   "window-mean-complete-ms": 107.76278975800005,
+   "storage-bytes": 4072263680
+  },
+  {
+   "i": 4500,
+   "window-mean-open-ms": 93.91478710199995,
+   "window-mean-complete-ms": 114.81179505399994,
+   "storage-bytes": 5103812608
+  },
+  {
+   "i": 5000,
+   "window-mean-open-ms": 109.72929764799991,
+   "window-mean-complete-ms": 129.62827965000002,
+   "storage-bytes": 5115559936
+  },
+  {
+   "i": 5500,
+   "window-mean-open-ms": 123.97947992600011,
+   "window-mean-complete-ms": 145.9846256139998,
+   "storage-bytes": 5115559936
+  },
+  {
+   "i": 6000,
+   "window-mean-open-ms": 129.87528877599993,
+   "window-mean-complete-ms": 161.60227911599998,
+   "storage-bytes": 5493989376
+  },
+  {
+   "i": 6500,
+   "window-mean-open-ms": 140.21190343999993,
+   "window-mean-complete-ms": 171.14686318800017,
+   "storage-bytes": 5557587968
+  }
+ ]
+}

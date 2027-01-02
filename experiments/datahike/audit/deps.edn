@@ -1,0 +1,18 @@
+;; Portable basis: root deps.edn without Datalevin, JavaFX, shadow/ui aliases.
+{:paths []
+ :deps {org.clojure/clojure {:mvn/version "1.12.6"}
+        org.clojure/data.json {:mvn/version "2.5.2"}
+        org.clojure/tools.cli {:mvn/version "1.4.256"}
+        org.clojure/tools.logging {:mvn/version "1.2.4"}
+        ch.qos.logback/logback-classic {:mvn/version "1.5.32"}
+        yogthos/config {:mvn/version "1.2.0"}
+        io.github.tonsky/toml-clj {:mvn/version "0.1.0"}
+        com.h2database/h2 {:mvn/version "2.3.232"}
+        org.replikativ/datahike {:mvn/version "0.8.1804" :exclusions [org.lz4/lz4-java]}
+        org.replikativ/konserve {:mvn/version "0.9.378" :exclusions [org.lz4/lz4-java]}
+        org.replikativ/konserve-jdbc {:mvn/version "0.2.101" :exclusions [org.lz4/lz4-java]}
+        at.yawk.lz4/lz4-java {:mvn/version "1.15.0"}
+        org.postgresql/postgresql {:mvn/version "42.7.15"}
+        rewrite-clj/rewrite-clj {:mvn/version "1.2.50"}
+        ;; explicit pin, also in root deps.edn
+        org.roaringbitmap/RoaringBitmap {:mvn/version "1.6.29"}}}

@@ -2,7 +2,7 @@
 (println :runtime-ready-ms (.getUptime (ManagementFactory/getRuntimeMXBean)))
 (let [started (System/nanoTime)]
   (doseq [n '[clojure.tools.cli selfdidactic.config selfdidactic.git selfdidactic.pipeline
-              selfdidactic.progress datalevin.core selfdidactic.state selfdidactic.runner selfdidactic.timetable
+              selfdidactic.progress selfdidactic.state selfdidactic.runner selfdidactic.timetable
               selfdidactic.ui.server selfdidactic.cli selfdidactic.ui.desktop]]
     (let [t (System/nanoTime)]
       (require n)

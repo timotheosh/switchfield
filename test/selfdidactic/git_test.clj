@@ -33,6 +33,31 @@
     (sh! dir "git" "commit" "-qm" "init")
     dir))
 
+(defn require-signing-with-missing-gpg!
+  "Make every plain `git commit` or `git tag -a` in dir fail: signing is on and
+  gpg.program does not exist."
+  [dir]
+  (sh! dir "git" "config" "commit.gpgsign" "true")
+  (sh! dir "git" "config" "tag.gpgsign" "true")
+  (sh! dir "git" "config" "gpg.program" "/nonexistent/switchfield-no-gpg"))
+
+(deftest orchestrator-commits-never-sign
+  (let [dir (make-repo)]
+    (require-signing-with-missing-gpg! dir)
+    (put! dir "src/a.clj" "a-signed?")
+    (testing "the test setup is real: plain git cannot commit here"
+      (is (thrown? AssertionError (sh! dir "git" "commit" "-qam" "plain"))))
+    (testing "the orchestrator's commit path still commits, unsigned"
+      (let [before (sut/head dir)
+            commit (sut/commit-paths! dir ["src/a.clj"] "orchestrator")]
+        (is (not= before commit))
+        (is (= "N" (.trim ^String (sh! dir "git" "log" "-1" "--format=%G?"))))))
+    (testing "every orchestrator git process carries the signing overrides before the subcommand"
+      (is (= ["git" "-c" "commit.gpgsign=false" "-c" "tag.gpgsign=false" "status"]
+             (sut/git-argv ["status"]))))
+    (testing "no git config was modified"
+      (is (= "true" (.trim ^String (sh! dir "git" "config" "commit.gpgsign")))))))
+
 (deftest branch-and-toplevel
   (let [dir (make-repo)]
     (is (= "main" (sut/branch dir)))

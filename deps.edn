@@ -4,19 +4,30 @@
         org.clojure/tools.cli {:mvn/version "1.4.256"}
         org.clojure/tools.logging {:mvn/version "1.2.4"}
         ch.qos.logback/logback-classic {:mvn/version "1.5.32"}
-        yogthos/config {:mvn/version "1.2.0"}
         io.github.tonsky/toml-clj {:mvn/version "0.1.0"}
-        ;; datalevin-compat carries the uncompressed-client fix for this version.
-        datalevin/datalevin {:mvn/version "1.2.11"}
         com.h2database/h2 {:mvn/version "2.3.232"}
-        rewrite-clj/rewrite-clj {:mvn/version "1.2.50"}
-        org.openjfx/javafx-web {:mvn/version "21.0.13.1"}}
+        ;; R10 baseline: exact tested pins. Do not upgrade without a new feasibility pass.
+        ;; org.lz4/lz4-java 1.8.0 is vulnerable; at.yawk.lz4 replaces it.
+        org.replikativ/datahike {:mvn/version "0.8.1804"
+                                 :exclusions [org.lz4/lz4-java]}
+        org.replikativ/konserve {:mvn/version "0.9.378"
+                                 :exclusions [org.lz4/lz4-java]}
+        org.replikativ/konserve-jdbc {:mvn/version "0.2.101"
+                                      :exclusions [org.lz4/lz4-java]}
+        at.yawk.lz4/lz4-java {:mvn/version "1.15.0"}
+        org.postgresql/postgresql {:mvn/version "42.7.15"}
+        ;; Explicit pin: override of the version Datahike's transitives bring in (audit basis).
+        org.roaringbitmap/RoaringBitmap {:mvn/version "1.6.29"}
+        rewrite-clj/rewrite-clj {:mvn/version "1.2.50"}}
  :aliases
- {:repl {:jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED" "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"]
-         :main-opts ["-e" "(do (require 'selfdidactic.cli) (in-ns 'selfdidactic.cli) nil)"
+ {;; JavaFX is desktop-only. Combine with other aliases: clojure -M:desktop:run
+  :desktop {:extra-deps {org.openjfx/javafx-web {:mvn/version "21.0.13.1"}}}
+  ;; Desktop tests and probes need JavaFX: clojure -M:test:desktop:desktop-test -d test-desktop
+  :desktop-test {:extra-paths ["test-desktop"]}
+  :repl {:main-opts ["-e" "(do (require 'selfdidactic.cli) (in-ns 'selfdidactic.cli) nil)"
                       "-r"]}
   :run {:extra-paths ["target/java-classes"]
-        :jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED" "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"]
+       
         :main-opts ["-m" "selfdidactic.switchfield"]}
   :ui {:extra-paths ["src-cljs"]
        :extra-deps {thheller/shadow-cljs {:mvn/version "3.5.15"}
@@ -25,7 +36,6 @@
           :deps {io.github.clojure/tools.build
                  {:mvn/version "0.10.14"}}
           :ns-default build}
-  :test {:jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED" "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"]
-         :extra-paths ["test" "target/java-classes"]
+  :test {:extra-paths ["test" "target/java-classes"]
          :extra-deps {org.clojure/test.check {:mvn/version "1.1.3"}
                       io.github.cognitect-labs/test-runner {:git/tag "v0.5.1" :git/sha "dfb30dd"}}}}}

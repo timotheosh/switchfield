@@ -6,6 +6,7 @@
             [selfdidactic.git :as git]
             [selfdidactic.pipeline :as pipeline]
             [selfdidactic.plugins :as plugins]
+            [selfdidactic.redact :as redact]
             [selfdidactic.plugins.events :as events]
             [selfdidactic.ui.drafts :as drafts]
             [selfdidactic.ui.model :as model]
@@ -203,7 +204,7 @@
   (when (pos? (alength bs)) (with-open [o (.getResponseBody ex)] (.write o bs))))
 
 (defn- send-edn! [ex {:keys [status body]}]
-  (send! ex status (.getBytes ^String (pr-str body) "UTF-8") "application/edn"))
+  (send! ex status (.getBytes ^String (redact/text (pr-str body)) "UTF-8") "application/edn"))
 
 (defn- query-param [q k]
   (some->> (when q (str/split q #"&"))
@@ -248,7 +249,7 @@
                       (handle [_ ex]
                         (try (handle ctx actual ex)
                              (catch Throwable t
-                               (try (send-edn! ex (reply 500 {:error :internal :message (ex-message t)}))
+                               (try (send-edn! ex (reply 500 {:error :internal :message (redact/message t)}))
                                     (catch Throwable _ nil)))
                              (finally (.close ex))))))
     (.start server)
