@@ -1026,6 +1026,25 @@
         "chatSessionId": "sess_edf04579-8a89-443b-933c-d851663e2c7b",
         "timestamp": 1798859824575
       }
+    ],
+    "12.1 Fix the `jvm-jar` CI failure: the leftover-process check in `dev/verify_jvm_jar.sh` matches its own command line when the JAR path is passed as an argument (CI does, local default does not). Match only java processes, audit the other dev scripts for the same self-match, make the smoke call use `--portable`, and reproduce by running the script exactly as CI does (with the argument)": [
+      {
+        "executionId": "d18d1ff3-64ac-45c2-a4fe-d62f041664d5",
+        "chatSessionId": "sess_edf04579-8a89-443b-933c-d851663e2c7b",
+        "timestamp": 1798863741970
+      },
+      {
+        "executionId": "d18d1ff3-64ac-45c2-a4fe-d62f041664d5",
+        "chatSessionId": "sess_edf04579-8a89-443b-933c-d851663e2c7b",
+        "timestamp": 1798863916312
+      }
+    ],
+    "12. Follow-up: CI fix for PR 67": [
+      {
+        "executionId": "d18d1ff3-64ac-45c2-a4fe-d62f041664d5",
+        "chatSessionId": "sess_edf04579-8a89-443b-933c-d851663e2c7b",
+        "timestamp": 1798863916408
+      }
     ]
   }
 }

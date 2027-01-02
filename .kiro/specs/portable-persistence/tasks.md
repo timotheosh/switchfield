@@ -131,3 +131,7 @@ Ordering constraint: task 1.2 must be resolved, and any fallback recorded in `de
 - [x] 11. Follow-up: unattended commits
   - [x] 11.1 Every Git commit made by the Switchfield orchestrator (`git.clj` and any other commit site) runs with `commit.gpgsign=false` (and `tag.gpgsign=false` if it tags), so a service without a pinentry or agent never blocks or fails on signing. Apply it at the shared Git invocation point, not per caller. Test that a repository with `commit.gpgsign=true` and an unusable `gpg.program` still commits. Remove the workaround from the dev scripts that make temp-repo commits, and document it in the manual
     - _Requirements: R1.5_
+
+- [x] 12. Follow-up: CI fix for PR 67
+  - [x] 12.1 Fix the `jvm-jar` CI failure: the leftover-process check in `dev/verify_jvm_jar.sh` matches its own command line when the JAR path is passed as an argument (CI does, local default does not). Match only java processes, audit the other dev scripts for the same self-match, make the smoke call use `--portable`, and reproduce by running the script exactly as CI does (with the argument)
+    - _Requirements: R8.1_
