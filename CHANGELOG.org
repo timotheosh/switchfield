@@ -5,8 +5,10 @@ Copy the matching section into the GitHub release notes when publishing (see
 
 * Unreleased
 
-Every git process the orchestrator starts now runs with =commit.gpgsign=false= and
-=tag.gpgsign=false= (passed with =-c=, no config changed), so it can run as an unattended service.
+* 0.2.0-beta.1 (2027-01-02)
+
+Pre-release. Execution state moves to Datahike (embedded H2 by default) and a
+portable =switchfield-jvm.jar= joins the release assets. The storage change is breaking.
 
 ** Breaking: new state storage, no migration
 
@@ -32,3 +34,26 @@ $ rm -r .switchfield/<branch>/db                                       # or remo
 
   Archive under a name that is not =db=; a renamed copy is not inspected.
 - The Datalevin dependency and its JVM flags (=--add-opens=) are gone.
+
+** Portable JAR and PostgreSQL
+
+- The release carries =switchfield-jvm.jar=, a single JAR without JavaFX or
+  native libraries. It runs on any Java 21 JVM and serves the browser UI on
+  =127.0.0.1:7777= when started with no arguments. CI smoke-tests it on
+  linux-x64, linux-arm64, windows-x64 and macos-arm64.
+- PostgreSQL is optional (=storage.backend = "datahike-postgresql"=). Its
+  =[postgresql]= table accepts =sslrootcert=, a path to a root CA file (not a
+  secret); an unreadable file or one with URL metacharacters is rejected.
+
+** Ownership fencing
+
+- A run takes ownership of its state store with an epoch, and every write is
+  checked against it. A displaced runner's write is rejected even when its
+  connection is healthy. That run stops its agents, saves nothing more and
+  exits with code 6 (=:ownership-lost=). Run the pipeline again to resume.
+
+** Unsigned orchestrator commits
+
+- Every git process the orchestrator starts now runs with =commit.gpgsign=false=
+  and =tag.gpgsign=false= (passed with =-c=, no config changed), so it can run as
+  an unattended service.
