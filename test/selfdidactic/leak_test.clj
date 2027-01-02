@@ -26,11 +26,33 @@
 ;; Threads this test itself starts (child reaper, futures) are not the store's.
 (defn- test-thread? [n] (or (str/starts-with? n "process reaper") (str/starts-with? n "clojure-agent-send")))
 
+;; Pool helpers (c3p0 Timer/helper threads, closed pools) stop asynchronously after the
+;; last release, so a count taken a fixed time later is a race. Poll the named thread
+;; set until nothing is extra over the baseline; a real leak is still extra at the deadline.
+(defn- thread-names []
+  (frequencies (keep #(let [n (.getName ^Thread %)] (when-not (test-thread? n) (str/replace n #"\d+" "N")))
+                     (live-threads))))
+
+(defn- extra-threads [before-names]
+  (into {} (keep (fn [[n c]] (let [d (- c (get before-names n 0))] (when (pos? d) [n d])))) (thread-names)))
+
+(defn- await-no-extra-threads
+  "Extra thread names (name -> surplus) over `before`, after waiting up to 10 s for them to stop."
+  [before]
+  (let [deadline (+ (System/currentTimeMillis) 10000)]
+    (loop []
+      (System/gc)
+      (let [extra (extra-threads (:thread-names before))]
+        (if (or (empty? extra) (> (System/currentTimeMillis) deadline))
+          extra
+          (do (Thread/sleep 250) (recur)))))))
+
 (defn- snapshot
   "Counts after a GC and a short settle, so threads that are stopping are gone."
   [dir]
   (System/gc) (Thread/sleep 500)
   {:threads  (count (remove #(test-thread? (.getName ^Thread %)) (live-threads)))
+   :thread-names (thread-names)
    :names    (frequencies (map #(str/replace (.getName ^Thread %) #"\d+" "N") (live-threads)))
    :fds      (count (.list (io/file "/proc/self/fd")))
    :files    (set (map #(.getName ^java.io.File %) (file-seq (io/file dir))))})
@@ -109,18 +131,18 @@
         (is (= [:unsupported-value :ownership-lost] (failure-cycle! store eid)))
         (is (= :scope-mismatch (scope-mismatch-cycle! store))))
       (dotimes [_ 40] (round!))
-      (let [after (snapshot dir)]
-        (is (<= (:threads after) (:threads before))
-            (str "threads grew: " (pr-str (merge-with - (:names after) (:names before)))))
+      (let [extra (await-no-extra-threads before)
+            after (snapshot dir)]
+        (is (empty? extra) (str "threads still extra after 10 s: " (pr-str extra)))
         (is (<= (:fds after) (:fds before)) (str "fds " (:fds before) " -> " (:fds after)))
         (is (= (:files before) (:files after)) "no lock or side files accumulate"))
       (testing "busy store: the open fails as :state-busy and leaks nothing"
         (let [before (snapshot dir)
               kinds (busy-cycles! store 4)
+              extra (await-no-extra-threads before)
               after (snapshot dir)]
           (is (= (repeat 4 :state-busy) kinds))
-          (is (<= (:threads after) (:threads before))
-              (str "threads grew: " (pr-str (merge-with - (:names after) (:names before)))))
+          (is (empty? extra) (str "threads still extra after 10 s: " (pr-str extra)))
           (is (<= (:fds after) (:fds before)) (str "fds " (:fds before) " -> " (:fds after)))
           (is (= (:files before) (:files after))))))
     (testing "the store is healthy after all failure paths"
